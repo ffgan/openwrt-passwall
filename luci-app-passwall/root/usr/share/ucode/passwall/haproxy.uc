@@ -76,6 +76,10 @@ defaults
 	timeout connect 5s
 	timeout client 24h
 	timeout server 24h
+	# A finished request half-closes. Leaving that session until the 24h
+	# timer filled maxconn and HAProxy stopped accepting new connections.
+	timeout client-fin 10s
+	timeout server-fin 10s
 	timeout http-keep-alive 10s
 	timeout check 20s
 	option clitcpka
