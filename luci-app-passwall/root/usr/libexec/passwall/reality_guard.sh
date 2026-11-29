@@ -1,7 +1,9 @@
 #!/bin/sh
 # Switch away from a selected node when it cannot reach the outside.
-# REALITY falls back to SS. A dead SS node falls back to a REALITY node
-# whose TCP port is open, so a stale SS address cannot pin the network.
+# A local HAProxy pool is the backup: one dead member must not black-hole
+# the LAN, and the pool itself is never restarted just because a probe failed.
+# Without a pool, REALITY falls back to SS and a dead SS node falls back to
+# a REALITY node whose TCP port is open.
 failures=0
 last_node=
 last_refresh=0
@@ -10,6 +12,18 @@ last_switch=0
 port_open() {
 	[ -n "$1" ] && [ -n "$2" ] || return 1
 	timeout 3 nc "$1" "$2" </dev/null >/dev/null 2>&1
+}
+
+# Local HAProxy node. One dead exit must not take the whole LAN with it.
+pool_node() {
+	for id in $(uci show passwall | sed -n "s/^passwall\\.\\([A-Za-z0-9_]*\\)\\.type='Socks'$/\\1/p"); do
+		addr=$(uci -q get "passwall.$id.address")
+		if [ "$addr" = 127.0.0.1 ]; then
+			echo "$id"
+			return 0
+		fi
+	done
+	return 1
 }
 
 # First REALITY node other than $1 with an open port.
@@ -37,7 +51,6 @@ while :; do
 		/usr/libexec/passwall/refresh_node_addresses.sh >/dev/null 2>&1
 	fi
 	if [ "$(uci -q get passwall.@global[0].enabled)" != 1 ] ||
-	   [ "$(uci -q get passwall.@global[0].reality_auto_fallback)" != 1 ] ||
 	   [ ! -f /var/lock/passwall_ready.lock ]; then
 		failures=0
 		last_node=
@@ -45,10 +58,18 @@ while :; do
 		continue
 	fi
 	node=$(uci -q get passwall.@global[0].node)
+	pool=$(pool_node) || pool=
 	if [ "$node" != "$last_node" ]; then
 		last_node=$node
 		failures=0
 		sleep 10
+		continue
+	fi
+	# The pool drops a dead member by itself. Restarting here would cut
+	# every connection because one probe timed out.
+	if [ -n "$pool" ] && [ "$node" = "$pool" ]; then
+		failures=0
+		sleep 5
 		continue
 	fi
 	curl --noproxy '*' --connect-timeout 3 --max-time 5 -fsS -o /dev/null https://www.google.com/generate_204 >/dev/null 2>&1 &
@@ -79,21 +100,26 @@ while :; do
 		fi
 		# Re-read selection after the probes so a manual switch wins.
 		if [ "$(uci -q get passwall.@global[0].node)" = "$node" ] &&
-		   [ "$(uci -q get passwall.@global[0].reality_auto_fallback)" = 1 ] &&
 		   [ "$((now - last_switch))" -ge 60 ]; then
 			fallback=
-			if [ "$(uci -q get "passwall.$node.type")" = Reality ]; then
-				fallback=$(uci -q get passwall.@global[0].reality_fallback_node)
-				if [ "$(uci -q get "passwall.$fallback.type")" != SS-Rust ]; then
-					# Subscription refreshes regenerate IDs. Resolve the current SS node.
-					fallback=$(uci -q show passwall | sed -n "s/^passwall\\.\\([A-Za-z0-9_]*\\)\\.type='SS-Rust'$/\\1/p" | head -n 1)
+			label=
+			if [ -n "$pool" ]; then
+				fallback=$pool
+				label=HAProxy
+			elif [ "$(uci -q get passwall.@global[0].reality_auto_fallback)" = 1 ]; then
+				if [ "$(uci -q get "passwall.$node.type")" = Reality ]; then
+					fallback=$(uci -q get passwall.@global[0].reality_fallback_node)
+					if [ "$(uci -q get "passwall.$fallback.type")" != SS-Rust ]; then
+						# Subscription refreshes regenerate IDs. Resolve the current SS node.
+						fallback=$(uci -q show passwall | sed -n "s/^passwall\\.\\([A-Za-z0-9_]*\\)\\.type='SS-Rust'$/\\1/p" | head -n 1)
+					fi
+					label=SS
+				else
+					fallback=$(open_reality "$node") || fallback=
+					label=REALITY
 				fi
-				label=SS
-			else
-				fallback=$(open_reality "$node") || fallback=
-				label=REALITY
 			fi
-			if [ -n "$fallback" ]; then
+			if [ -n "$fallback" ] && [ "$fallback" != "$node" ]; then
 				logger -t reality-recovery "Switching failed node $node to $label node $fallback."
 				uci set "passwall.@global[0].node=$fallback"
 				uci commit passwall

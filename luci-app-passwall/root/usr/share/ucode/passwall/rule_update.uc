@@ -279,7 +279,7 @@ main = function(argv) {
 		];
 		if (ltruth(file))
 			push(args, "-o " + file);
-		let ret = api.curl_auto(url, null, args);
+		let ret = api.curl_logic(url, null, args);
 		let return_code = null;
 		let result = null;
 		if (type(ret) == "array") {
@@ -614,6 +614,7 @@ main = function(argv) {
 
 	function fetch_rule(rule_name, rule_type, url, exclude_domain, max_retries) {
 		let sret = 0;
+		let got_any = false;
 		let max_attempts = max_retries;
 		if (max_attempts == null || max_attempts === false)
 			max_attempts = 2;
@@ -631,22 +632,41 @@ main = function(argv) {
 		if (type(url) != "array")
 			url = [];
 
+		function source_candidates(v) {
+			let list = [v];
+			let path = match(v, /^https:\/\/cdn\.jsdelivr\.net\/(.+)$/);
+			if (path != null) {
+				push(list, "https://fastly.jsdelivr.net/" + path[1]);
+				push(list, "https://gcore.jsdelivr.net/" + path[1]);
+				let gh = match(path[1], /^gh\/([^/]+)\/([^@]+)@([^/]+)\/(.+)$/);
+				if (gh != null)
+					push(list, "https://raw.githubusercontent.com/" + gh[1] + "/" + gh[2] + "/" + gh[3] + "/" + gh[4]);
+			}
+			return list;
+		}
+
 		for (let k = 0; k < length(url); k++) {
 			let v = url[k];
 			let current_file = "/tmp/" + rule_name + "_dl" + (k + 1);
 			let success = false;
 			if (v != "geo2rule") {
-				for (let i = 1; i <= max_attempts; i++) {
-					let curled = curl(v, current_file);
-					let return_code = curled[0];
-					let http_code = curled[1];
-					let header = curled[2];
-					if (return_code == 0 && !non_file_check(current_file, header)) {
-						success = true;
-						break;
+				let candidates = source_candidates(v);
+				for (let c = 0; c < length(candidates) && !success; c++) {
+					let candidate = candidates[c];
+					for (let i = 1; i <= max_attempts; i++) {
+						let curled = curl(candidate, current_file);
+						let return_code = curled[0];
+						let http_code = curled[1];
+						let header = curled[2];
+						if (return_code == 0 && !non_file_check(current_file, header)) {
+							success = true;
+							if (candidate != v)
+								log(sprintf("%s 第%d条规则改用镜像：%s", rule_name, k + 1, candidate));
+							break;
+						}
+						api.remove(current_file);
+						log(sprintf("%s 第%d条规则下载失败 (HTTP:%s)，正在进行第%d次尝试...", rule_name, k + 1, "" + http_code, i));
 					}
-					api.remove(current_file);
-					log(sprintf("%s 第%d条规则下载失败 (HTTP:%s)，正在进行第%d次尝试...", rule_name, k + 1, "" + http_code, i));
 				}
 			} else {
 				if (!GeoToRule(rule_name, rule_type, current_file))
@@ -655,6 +675,7 @@ main = function(argv) {
 			}
 
 			if (success) {
+				got_any = true;
 				if (rule_name == "gfwlist" && geo2rule == "0") {
 					let raw = api.fs.readfile(current_file);
 					if (raw != null) {
@@ -685,7 +706,7 @@ main = function(argv) {
 			api.remove(current_file);
 		}
 
-		if (sret == 0) {
+		if (got_any) {
 			let result_list = [];
 			for (let line in keys(rule_dataset))
 				push(result_list, line);
@@ -717,7 +738,7 @@ main = function(argv) {
 				api.remove(file_tmp);
 			}
 		} else {
-			log(rule_name + " 更新失败（部分或全部资源无法下载）。");
+			log(rule_name + " 更新失败（全部来源都无法下载），保留现有规则。");
 			api.remove(file_tmp);
 		}
 		return 0;

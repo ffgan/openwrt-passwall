@@ -6,7 +6,7 @@ import * as api from 'passwall.api';
 import { parseClashNode, parse_clash_sub_info } from 'passwall.clash_subconverter';
 import { lua_or as luaOr, truth as present } from 'passwall.text';
 import { hot_reload_pool } from 'passwall.reload_backend';
-let nonempty, luaNot, uci_get, uci_set, uci_del, uci_foreach, uci_save, str, log, flush_log_buffer, splitLit, at, last, parseQuery, slashQ, headTail, hostPort, cutHash, tlsAllow, asList, setFinalmask, normNet, setXhttpExtra, finishRemarks, singboxTransportBlocked, split_filter_keywords, prepare_keyword_filter, match_filter_keywords, is_filter_keyword, formatDate, get_subscribe_info, set_ss_implementation, applyWsHttp, fillCommonTransport, applySecurity, parseSSR, parseVmess, isURLEncodedPassword, parseShadowTLSParams, parseSS, parseTrojan, parseVless, parseHysteria, parseHysteria2, parseTuic, parseAnytls, parseNaive, parseSnell, processData, invokeCurl, splitCurlResult, passwallUaVersion, curl, groupAll, sameGroup, truncate_nodes, select_node, update_subscribe_info, listOf, new_node_id, update_node, blankLine, parse_link, nodeOrSocks, is_ip_port, build_config, init_state, execute, log_traceback, acquire_lock, release_lock, main;
+let nonempty, luaNot, uci_get, uci_set, uci_del, uci_foreach, uci_save, str, log, flush_log_buffer, splitLit, at, last, parseQuery, slashQ, headTail, hostPort, cutHash, tlsAllow, asList, setFinalmask, normNet, setXhttpExtra, finishRemarks, singboxTransportBlocked, split_filter_keywords, prepare_keyword_filter, match_filter_keywords, is_filter_keyword, formatDate, get_subscribe_info, set_ss_implementation, applyWsHttp, fillCommonTransport, applySecurity, parseSSR, parseVmess, isURLEncodedPassword, parseShadowTLSParams, parseSS, parseTrojan, parseVless, parseHysteria, parseHysteria2, parseTuic, parseAnytls, parseNaive, parseSnell, processData, invokeCurl, splitCurlResult, passwallUaVersion, curl, groupAll, sameGroup, truncate_nodes, select_node, update_subscribe_info, listOf, new_node_id, update_node, blankLine, parse_link, local_pool, nodeOrSocks, is_ip_port, build_config, init_state, execute, log_traceback, acquire_lock, release_lock, main;
 
 let cli = [];
 let restart_required = false;
@@ -1401,7 +1401,7 @@ invokeCurl = function(mode, url, file, args) {
 	if (mode == "direct")
 		fn = api.curl_direct;
 	else if (mode == "proxy")
-		fn = api.curl_proxy;
+		fn = api.curl_logic ?? api.curl_proxy;
 	else
 		fn = api.curl_auto ?? api.curl_logic;
 	if (fn === null)
@@ -1598,6 +1598,11 @@ select_node = function(nodes, config, parentConfig) {
 					}
 				}
 			}
+		}
+		if (!present(parentConfig) && !present(server) && config.currentNode.address == "127.0.0.1" && present(config.currentNode[".name"])) {
+			server = config.currentNode[".name"];
+			if (config.log === null || config.log === true)
+				log("保留【" + config.remarks + "】本地节点：" + (config.currentNode.remarks ?? server));
 		}
 		if (!present(parentConfig) && !present(server)) {
 			let picked = null;
@@ -1882,13 +1887,23 @@ parse_link = function(raw, add_mode, group, sub_cfg) {
 	return [];
 };
 
+local_pool = function(section) {
+	if (type(section) != "object" || section === null)
+		return false;
+	if (section.address != "127.0.0.1")
+		return false;
+	return section.type == "Socks" || section.type == "socks";
+};
+
 nodeOrSocks = function(id) {
 	if (!present(id))
 		return null;
 	let section = uci_get(id);
 	if (section === null)
 		return null;
-	if (section[".type"] == "socks")
+	// A local balancer is not a subscription node. Treating it as one makes
+	// the next update replace the pool with whichever exit was parsed first.
+	if (section[".type"] == "socks" || local_pool(section))
 		return { Socks: id };
 	return section;
 };

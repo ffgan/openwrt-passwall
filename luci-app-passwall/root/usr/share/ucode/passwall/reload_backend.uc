@@ -181,6 +181,17 @@ export function reload_address(node_id, old_ip, new_ip) {
 			continue;
 		let port = section_port(section['.name']);
 		if (port == null) {
+			// A refresh can overlap the start that creates these files.
+			// The new process reads the address from UCI, so skipping the
+			// hot reload is safe and must not be reported as a failed start.
+			let ready = false;
+			try {
+				ready = fs.access('/var/lock/passwall_ready.lock') == true;
+			} catch (e) {
+				ready = true;
+			}
+			if (!ready)
+				return 0;
 			api.log('后端 ' + section['.name'] + ' 没有可复用的本地端口。');
 			return 1;
 		}
