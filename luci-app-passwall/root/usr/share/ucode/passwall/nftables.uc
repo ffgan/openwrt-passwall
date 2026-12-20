@@ -1119,7 +1119,7 @@ function get_lan_devices() {
 	let networks = [];
 	let seen_net = {};
 	let found_zone = false;
-	api.uci_foreach("firewall", "zone", (z) => {
+	api.uci.foreach("firewall", "zone", (z) => {
 		if ("" + (z.name ?? "") != "lan")
 			return;
 		found_zone = true;

@@ -192,6 +192,141 @@ for (const file of walk(viewDir, [])) {
 		fail(path.relative(root, file) + ' still has a hardcoded red font');
 }
 
+// Static check ucode modules: verify cross-module imports/namespace accesses and
+// catch undeclared bare function calls that ucode -c does not reject until runtime.
+const ucodeExports = new Map();
+for (const name of fs.readdirSync(ucodeDir)) {
+	if (!name.endsWith('.uc'))
+		continue;
+	const mod = name.slice(0, -3);
+	const text = fs.readFileSync(path.join(ucodeDir, name), 'utf8');
+	const syms = new Set();
+	for (const m of text.matchAll(/^\s*export\s+(?:function|let|const)\s+([A-Za-z_][A-Za-z0-9_]*)/gm))
+		syms.add(m[1]);
+	for (const m of text.matchAll(/^\s*export\s*\{([^}]+)\}/gm)) {
+		for (const item of m[1].split(',')) {
+			const trimmed = item.trim();
+			if (!trimmed) continue;
+			const parts = trimmed.split(/\s+as\s+/);
+			syms.add(parts[parts.length - 1].trim());
+		}
+	}
+	ucodeExports.set(mod, syms);
+}
+
+const ucodeBuiltins = new Set([
+	'type', 'length', 'index', 'rindex', 'substr', 'split', 'join', 'trim', 'ltrim', 'rtrim',
+	'lc', 'uc', 'chr', 'ord', 'hex', 'int', 'double', 'sprintf', 'printf', 'print', 'warn',
+	'die', 'exit', 'system', 'sleep', 'time', 'localtime', 'gmtime', 'timelocal', 'timegm',
+	'match', 'replace', 'regexp', 'push', 'pop', 'shift', 'unshift', 'splice', 'slice',
+	'sort', 'reverse', 'filter', 'map', 'uniq', 'keys', 'values', 'exists', 'delete',
+	'json', 'require', 'include', 'loadfile', 'loadstring', 'call', 'render', 'sourcepos',
+	'sourcepath', 'wildcard', 'iptoarr', 'arrtoip', 'b64dec', 'b64enc', 'hexdec', 'hexenc',
+	'urlencode', 'urldecode', 'min', 'max', 'abs', 'isnan', 'assert', 'gc', 'proto',
+	'global', 'ARGV', 'SCRIPT_NAME', 'this', 'null', 'true', 'false', 'Infinity', 'NaN',
+	'if', 'else', 'for', 'while', 'do', 'switch', 'case', 'default', 'break', 'continue',
+	'return', 'try', 'catch', 'function', 'let', 'const', 'export', 'import', 'from', 'as',
+	'in', 'of', 'new', 'typeof', 'void'
+]);
+
+function stripUcodeCommentsAndStrings(src) {
+	let out = '';
+	for (let i = 0; i < src.length; i++) {
+		const c = src[i];
+		if (c === '/' && src[i + 1] === '/') {
+			while (i < src.length && src[i] !== '\n') i++;
+			out += '\n';
+		} else if (c === '/' && src[i + 1] === '*') {
+			i += 2;
+			while (i + 1 < src.length && !(src[i] === '*' && src[i + 1] === '/')) i++;
+			i++;
+		} else if (c === '"' || c === "'") {
+			const q = c;
+			i++;
+			while (i < src.length && src[i] !== q) {
+				if (src[i] === '\\') i++;
+				i++;
+			}
+			out += ' "" ';
+		} else {
+			out += c;
+		}
+	}
+	return out;
+}
+
+for (const name of fs.readdirSync(ucodeDir)) {
+	if (!name.endsWith('.uc'))
+		continue;
+	const full = path.join(ucodeDir, name);
+	const clean = stripUcodeCommentsAndStrings(fs.readFileSync(full, 'utf8'));
+	for (const m of clean.matchAll(/import\s*\{([^}]+)\}\s*from\s*""/g)) {
+		// Handled on raw source below for module names.
+	}
+	const rawNoComments = fs.readFileSync(full, 'utf8').replace(/\/\/[^\n]*/g, '').replace(/\/\*[\s\S]*?\*\//g, '');
+	for (const m of rawNoComments.matchAll(/import\s*\{([^}]+)\}\s*from\s*['"]passwall\.([A-Za-z0-9_]+)['"]/g)) {
+		const mod = m[2];
+		const syms = ucodeExports.get(mod);
+		if (!syms) {
+			fail(`${name}: imports unknown module passwall.${mod}`);
+			continue;
+		}
+		for (const item of m[1].split(',')) {
+			const orig = item.trim().split(/\s+as\s+/)[0].trim();
+			if (orig && !syms.has(orig))
+				fail(`${name}: passwall.${mod} does not export ${orig}`);
+		}
+	}
+	for (const m of rawNoComments.matchAll(/import\s*\*\s*as\s+([A-Za-z_][A-Za-z0-9_]*)\s+from\s*['"]passwall\.([A-Za-z0-9_]+)['"]/g)) {
+		const alias = m[1], mod = m[2];
+		const syms = ucodeExports.get(mod);
+		if (!syms) {
+			fail(`${name}: imports unknown module passwall.${mod}`);
+			continue;
+		}
+		const re = new RegExp('\\b' + alias + '\\.([A-Za-z_][A-Za-z0-9_]*)', 'g');
+		for (const pm of clean.matchAll(re)) {
+			if (!syms.has(pm[1]))
+				fail(`${name}: ${alias}.${pm[1]} is not exported by passwall.${mod}`);
+		}
+	}
+	const declared = new Set(ucodeBuiltins);
+	for (const m of clean.matchAll(/\bfunction\s+([A-Za-z_][A-Za-z0-9_]*)/g))
+		declared.add(m[1]);
+	for (const m of clean.matchAll(/\b(?:let|const)\s+([^;=\n]+)/g)) {
+		for (const part of m[1].split(',')) {
+			const nm = part.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)/);
+			if (nm) declared.add(nm[1]);
+		}
+	}
+	for (const m of rawNoComments.matchAll(/\bimport\s*\*\s*as\s+([A-Za-z_][A-Za-z0-9_]*)/g))
+		declared.add(m[1]);
+	for (const m of rawNoComments.matchAll(/\bimport\s*\{([^}]+)\}/g)) {
+		for (const item of m[1].split(',')) {
+			const parts = item.trim().split(/\s+as\s+/);
+			const local = parts[parts.length - 1].trim();
+			if (local) declared.add(local);
+		}
+	}
+	for (const m of clean.matchAll(/function(?:\s+[A-Za-z_][A-Za-z0-9_]*)?\s*\(([^)]*)\)/g)) {
+		for (const p of m[1].split(',')) {
+			const nm = p.trim().replace(/^\.+/, '');
+			if (nm) declared.add(nm);
+		}
+	}
+	for (const m of clean.matchAll(/\(([^)]*)\)\s*=>/g)) {
+		for (const p of m[1].split(',')) {
+			const nm = p.trim().replace(/^\.+/, '');
+			if (nm) declared.add(nm);
+		}
+	}
+	const noRe = clean.replace(/(?<=[=(,\[:!&|?])\s*\/(?:\\.|[^/\n])+\/[a-z]*/g, ' ');
+	for (const m of noRe.matchAll(/(?<![.\w])([A-Za-z_][A-Za-z0-9_]*)\s*\(/g)) {
+		if (!declared.has(m[1]))
+			fail(`${name}: undeclared call ${m[1]}()`);
+	}
+}
+
 if (failed) {
 	console.error(failed + ' check(s) failed');
 	process.exit(1);
