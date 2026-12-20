@@ -214,6 +214,7 @@ function renderStatus() {
 			statusCard('M12 3v4|M12 17v4|M5 8l7-3 7 3|M5 16l7 3 7-3|M8 12h8', 'status_udp', 'UDP', _('NOT RUNNING')),
 			statusCard('M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z|M3 12h18|M12 3c2.4 2.6 3.6 5.8 3.6 9s-1.2 6.4-3.6 9c-2.4-2.6-3.6-5.8-3.6-9s1.2-6.4 3.6-9z', 'status_dns', 'DNS', _('NOT RUNNING')),
 			statusCard('M12 3v18|M6 7h12|M8 7l-3 5h6L8 7z|M16 7l-3 5h6L16 7z', 'status_haproxy', 'HAProxy', 'N/A'),
+			statusCard('M4 6h16v12H4z|M8 10h8|M8 14h5', 'status_resource', _('Resource Usage'), '--'),
 			statusCard('M7 18h10a4 4 0 0 0 .2-8 5.5 5.5 0 0 0-10.5-1.6A3.5 3.5 0 0 0 7 18z', 'status_aliyun', _('AliCloud Conn.'), _('Touch Check'), {
 				spanId: '_aliyun_status',
 				check: function() { checkConnect('aliyun', 'https://www.aliyun.com/favicon.ico'); }
@@ -249,6 +250,30 @@ function setRun(id, label, on) {
 	fillStatus(el, label, on ? 'green' : 'red', on ? _('RUNNING') : _('NOT RUNNING'));
 }
 
+var lastResourceSample = null;
+
+function formatResourceUsage(sample) {
+	if (!sample || typeof sample !== 'object')
+		return '--';
+	var memMiB = (Number(sample.rss_kib || 0) / 1024).toFixed(1);
+	var cpuText = '--';
+	if (lastResourceSample && typeof sample.cpu_ticks === 'number' && typeof lastResourceSample.cpu_ticks === 'number') {
+		var cpuDelta = sample.cpu_ticks - lastResourceSample.cpu_ticks;
+		if (cpuDelta > 0) {
+			var procDelta = 0;
+			var cur = sample.process_ticks || {};
+			var prev = lastResourceSample.process_ticks || {};
+			Object.keys(cur).forEach(function(k) {
+				if (typeof prev[k] === 'number' && cur[k] >= prev[k])
+					procDelta += (cur[k] - prev[k]);
+			});
+			cpuText = ((procDelta * 100) / cpuDelta).toFixed(1) + '%';
+		}
+	}
+	lastResourceSample = sample;
+	return 'CPU ' + cpuText + ' · ' + memMiB + ' MiB';
+}
+
 function paintIndex(data) {
 	data = data || {};
 	var warning = document.getElementById('passwall_firewall_warning');
@@ -277,6 +302,9 @@ function paintIndex(data) {
 		text = _('RUNNING');
 	}
 	fillStatus(hp, 'HAProxy', klass, text);
+	var resEl = document.getElementById('status_resource');
+	if (resEl && data.resource_sample)
+		fillStatus(resEl, _('Resource Usage'), 'green', formatResourceUsage(data.resource_sample));
 }
 
 function checkConnect(type, url) {
@@ -776,6 +804,10 @@ function renderFaq() {
 				E('li', { 'class': 'dns-item' }, [
 					'3. ',
 					E('span', {}, _('Please make sure your device\'s network settings point both the DNS server and default gateway to this router, to ensure DNS queries are properly routed.'))
+				]),
+				E('li', { 'class': 'dns-item' }, [
+					'4. ',
+					E('span', {}, _('When using a shunt node, traffic matched by firewall lists is handled first; only unmatched or shunt-specific traffic enters the core for rule matching.'))
 				])
 			])
 		]),

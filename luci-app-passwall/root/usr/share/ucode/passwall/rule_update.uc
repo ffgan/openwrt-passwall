@@ -157,13 +157,12 @@ main = function(argv) {
 	for (let d in excluded_domain)
 		excluded_map[d] = true;
 
-	let gfwlist_url = url_list(api.uci_get_c("@global_rules[0]", "gfwlist_url"), ["https://fastly.jsdelivr.net/gh/Loyalsoldier/v2ray-rules-dat@release/gfw.txt"]);
+	let gfwlist_url = url_list(api.uci_get_c("@global_rules[0]", "gfwlist_url"), ["https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/gfw.txt"]);
 	let chnroute_url = url_list(api.uci_get_c("@global_rules[0]", "chnroute_url"), ["https://ispip.clang.cn/all_cn.txt"]);
 	let chnroute6_url = url_list(api.uci_get_c("@global_rules[0]", "chnroute6_url"), ["https://ispip.clang.cn/all_cn_ipv6.txt"]);
 	let chnlist_url = url_list(api.uci_get_c("@global_rules[0]", "chnlist_url"), [
-		"https://fastly.jsdelivr.net/gh/felixonmars/dnsmasq-china-list/accelerated-domains.china.conf",
-		"https://fastly.jsdelivr.net/gh/felixonmars/dnsmasq-china-list/apple.china.conf",
-		"https://fastly.jsdelivr.net/gh/felixonmars/dnsmasq-china-list/google.china.conf"
+		"https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/china-list.txt",
+		"https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/apple-cn.txt"
 	]);
 	let geoip_url = api.uci_get_c("@global_rules[0]", "geoip_url");
 	if (geoip_url == null || geoip_url === false)
@@ -177,6 +176,9 @@ main = function(argv) {
 	let geo2rule = api.uci_get_c("@global_rules[0]", "geo2rule");
 	if (geo2rule == null || geo2rule === false)
 		geo2rule = "0";
+	let gh_proxy_url = api.uci_get_c("@global_rules[0]", "gh_proxy_url") ?? "";
+	if (gh_proxy_url != "" && substr(gh_proxy_url, -1) != "/")
+		gh_proxy_url += "/";
 	let geoip_update_ok = false;
 	let geosite_update_ok = false;
 	if (match("" + asset_location, /\/$/) == null)
@@ -266,6 +268,8 @@ main = function(argv) {
 	function curl(url, file) {
 		let http_code = 0;
 		let header_str = "";
+		let host = match("" + url, /^https?:\/\/([^\/:?#]+)/)?.[1] ?? "";
+		let use_gh_proxy = gh_proxy_url != "" && (lc(host) == "github.com" || lc(host) == "raw.githubusercontent.com");
 		let args = [
 			"-fskL",
 			"--retry 3",
@@ -279,7 +283,9 @@ main = function(argv) {
 		];
 		if (ltruth(file))
 			push(args, "-o " + file);
-		let ret = api.curl_logic(url, null, args);
+		let ret = use_gh_proxy
+			? api.curl_direct(gh_proxy_url + url, null, args)
+			: api.curl_auto(url, null, args);
 		let return_code = null;
 		let result = null;
 		if (type(ret) == "array") {
@@ -547,37 +553,130 @@ main = function(argv) {
 		return false;
 	}
 
+	function validate_geo_file(file_path, geo_type) {
+		if (geo_type != "geoip" && geo_type != "geosite")
+			return false;
+		let fh = fs.open(file_path, "r");
+		if (fh == null)
+			return false;
+		let st = fs.stat(file_path);
+		let size = st?.size ?? 0;
+		if (size <= 0) {
+			fh.close();
+			return false;
+		}
+		let pos = 0, rules = 0;
+		function fail() { die("invalid geo"); }
+		function skip(len, limit) {
+			if (len < 0 || len > limit - pos) fail();
+			pos += len;
+			if (!fh.seek(pos, 0)) fail();
+		}
+		function varint(limit, maximum) {
+			let value = 0, factor = 1;
+			for (let i = 1; i <= 10; i++) {
+				if (pos >= limit) fail();
+				let ch = fh.read(1);
+				if (ch == null || length(ch) != 1) fail();
+				let b = ord(ch, 0);
+				pos++;
+				if (i == 10 && b > 1) fail();
+				if (maximum != null) {
+					let digit = b % 128;
+					if (digit > int((maximum - value) / factor)) fail();
+					value += digit * factor;
+				}
+				if (b < 128) return value;
+				factor *= 128;
+			}
+			fail();
+		}
+		let schema = {
+			list: { "1": [2, geo_type] },
+			geoip: { "1": [2], "2": [2, "cidr"], "3": [0] },
+			geosite: { "1": [2], "2": [2, "domain"] },
+			cidr: { "1": [2], "2": [0, null, 4294967295] },
+			domain: { "1": [0, null, 3], "2": [2], "3": [2, "attribute"] },
+			attribute: { "1": [2], "2": [0], "3": [0] }
+		};
+		let parse;
+		parse = function(kind, limit) {
+			let values = {}, entries = 0;
+			let is_entry = kind == "geoip" || kind == "geosite";
+			while (pos < limit) {
+				if (is_entry && (values["1"] ?? 0) > 0 && entries > 0) {
+					skip(limit - pos, limit);
+					return;
+				}
+				let tag = varint(limit, 4294967295);
+				let field = int(tag / 8), wire = tag % 8;
+				let spec = schema[kind]["" + field];
+				if (field <= 0 || (spec != null && wire != spec[0])) fail();
+				let value = null;
+				if (wire == 0) {
+					value = varint(limit, spec ? spec[2] : null);
+				} else if (wire == 2) {
+					value = varint(limit, limit - pos);
+					if (value > limit - pos) fail();
+					if (spec != null && spec[1] != null && !(is_entry && entries > 0))
+						parse(spec[1], pos + value);
+					else
+						skip(value, limit);
+					if (spec != null && spec[1] != null)
+						entries++;
+				} else if (wire == 1 || wire == 5) {
+					skip(wire == 1 ? 8 : 4, limit);
+				} else {
+					fail();
+				}
+				if (spec != null) values["" + field] = value;
+			}
+			if (kind == "list") {
+				if (!(entries > 0 && rules > 0)) fail();
+			} else if (kind == "geoip" || kind == "geosite" || kind == "attribute") {
+				if (!((values["1"] ?? 0) > 0)) fail();
+			} else if (kind == "cidr") {
+				let ip_len = values["1"] ?? 0;
+				if (ip_len != 4 && ip_len != 16) fail();
+				if ((values["2"] ?? 0) > (ip_len == 4 ? 32 : 128)) fail();
+				rules++;
+			} else if (kind == "domain") {
+				if (!((values["2"] ?? 0) > 0)) fail();
+				rules++;
+			}
+		};
+		let valid = true;
+		try { parse("list", size); } catch (e) { valid = false; }
+		fh.close();
+		return valid;
+	}
+
 	function GeoToRule(rule_name, rule_type, out_path) {
 		let bin = api.finded_com("geoview");
 		if (!(ltruth(bin) && api.compare_versions(api.get_app_version("geoview"), ">=", "0.1.10"))) {
 			log("[警告] Geoview 组件缺失或版本过低，规则生成流程已被跳过。");
 			return false;
 		}
-		let geosite_path = asset_location + "geosite.dat";
-		let geoip_path = asset_location + "geoip.dat";
-		let file_path = (rule_type == "domain") ? geosite_path : geoip_path;
-		let geo_arg = null;
-		if (rule_type == "domain") {
-			if (rule_name == "gfwlist")
-				geo_arg = "-type geosite -list gfw";
-			else
-				geo_arg = "-type geosite -list cn";
-		} else if (rule_type == "ip4") {
-			geo_arg = "-type geoip -list cn -ipv6=false";
-		} else if (rule_type == "ip6") {
-			geo_arg = "-type geoip -list cn -ipv4=false";
+		let geo_type = (rule_type == "domain") ? "geosite" : "geoip";
+		let geo_tag = (rule_type == "domain" && rule_name == "gfwlist") ? "gfw" : "cn";
+		let file_path = asset_location + geo_type + ".dat";
+		if (api.sys.call(sprintf("%s -type %s -input %s 2>/dev/null | grep -q '^%s$'",
+			api.shellquote(bin), geo_type, api.shellquote(file_path), uc(geo_tag))) != 0) {
+			log(sprintf("%s 生成失败：%s.dat 中缺少 %s 标签。", rule_name, geo_type, geo_tag));
+			return false;
 		}
-		let cmd = bin + sprintf(" -input '%s' %s -lowmem=true -output '%s'", file_path, geo_arg, out_path);
-		api.sys.exec(cmd);
-		let local_file_size = file_size(out_path);
-		if (local_file_size == null)
-			local_file_size = 0;
-		local_file_size = tonumber(local_file_size);
-		if (local_file_size == null)
-			local_file_size = 0;
-		if (local_file_size == 0) {
+		let geo_arg = "-type " + geo_type + " -list " + geo_tag;
+		if (rule_type == "ip4")
+			geo_arg += " -ipv6=false";
+		else if (rule_type == "ip6")
+			geo_arg += " -ipv4=false";
+		let cmd = sprintf("%s -input %s %s -lowmem=true -output %s",
+			api.shellquote(bin), api.shellquote(file_path), geo_arg, api.shellquote(out_path));
+		let res = api.exec_call(cmd);
+		let local_file_size = tonumber(file_size(out_path) ?? 0) ?? 0;
+		if (res[0] != 0 || local_file_size == 0) {
 			api.remove(out_path);
-			log(rule_name + " 生成失败，请确保 Geo 文件正确且包含目标规则。");
+			log(rule_name + " 生成失败，原因：" + trim(res[1] ?? ""));
 			return false;
 		}
 		return true;
@@ -754,36 +853,25 @@ main = function(argv) {
 		let sha_url = replace_all_literal("" + url, down_filename, down_filename + ".sha256sum");
 		let sha_path = tmp_path + ".sha256sum";
 
-		function verify_sha256(sha_file) {
-			return api.sys.call("sha256sum -c " + sha_file + " > /dev/null 2>&1") == 0;
-		}
-
+		let digest = null;
 		let sha_curled = curl(sha_url, sha_path);
 		let sha_verify = sha_curled[0] == 0;
 		if (sha_verify) {
 			let raw = api.fs.readfile(sha_path);
 			if (raw != null) {
-				let content = raw;
-				let nl = index(content, "\n");
-				if (nl >= 0)
-					content = substr(content, 0, nl);
-				if (substr(content, -1) == "\r")
-					content = substr(content, 0, length(content) - 1);
-				let hm = match(content, /([0-9A-Fa-f]+)[[:space:]]+.+/);
-				if (hm != null) {
-					let pre = index(content, hm[0]);
-					if (pre < 0)
-						pre = 0;
-					content = substr(content, 0, pre) + hm[1] + "  " + tmp_path + substr(content, pre + length(hm[0]));
-				}
-				api.fs.writefile(sha_path, content);
+				let nl = index(raw, "\n");
+				let line = nl >= 0 ? substr(raw, 0, nl) : raw;
+				let hm = match(line, /^([0-9A-Fa-f]{64})[[:space:]]/);
+				if (hm != null)
+					digest = "sha256:" + hm[1];
 			}
-			if (api.fs.access(asset_path)) {
-				api.sys.call(sprintf("cp -f %s %s", asset_path, tmp_path));
-				if (verify_sha256(sha_path)) {
-					log(geo_type + " 版本一致，无需更新。");
-					return 0;
-				}
+			if (digest == null) {
+				log(geo_type + " SHA256 校验信息无效，更新失败。");
+				return 1;
+			}
+			if (api.fs.access(asset_path) && api.verify_sha256(asset_path, digest)) {
+				log(geo_type + " 版本一致，无需更新。");
+				return 0;
 			}
 		}
 
@@ -803,7 +891,7 @@ main = function(argv) {
 		}
 		if (sret_tmp == 0) {
 			if (sha_verify) {
-				if (verify_sha256(sha_path)) {
+				if (api.verify_sha256(tmp_path, digest)) {
 					api.sys.call(sprintf("mkdir -p %s && mv -f %s %s", backup_path, asset_path, backup_path));
 					api.sys.call(sprintf("mkdir -p %s && mv -f %s %s", asset_location, tmp_path, asset_path));
 					reboot = 1;
@@ -817,6 +905,10 @@ main = function(argv) {
 					return 1;
 				}
 			} else {
+				if (!validate_geo_file(tmp_path, geo_type)) {
+					log(geo_type + " 文件格式校验错误，更新失败。");
+					return 1;
+				}
 				if (api.fs.access(asset_path) && api.sys.call(sprintf("cmp -s %s %s", tmp_path, asset_path)) == 0) {
 					log(geo_type + " 版本一致，无需更新。");
 					return 0;

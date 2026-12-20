@@ -3,9 +3,9 @@
 import * as api from 'passwall.api';
 import * as utils from 'passwall.utils';
 import { truth as ltruth, lua_or as lor, to_number as tonumber, leading_int, gmatch, lua_quote, quoted_option_blob } from 'passwall.text';
-let or_nil, set_if, nonempty, has_keys, is_table, exec_pair, lua_tostring, finalize, drop_underscore, pem_lines, both_set, ensure_version, get_log_level, asset_dir, check_geoview, geo_convert_srs, convert_geofile, get_ech_domain, build_ech, alpn_list, hysteria2_obfs, hysteria2_idle, hysteria2_keepalive, opt_num, mb_window, collect_hop_ports, hysteria_hop_interval, hysteria2_hop_times, client_realm, server_realm, decode_reserved, masque_header_map, ws_early_data, ua_headers, http_host_path, build_client_transport, build_server_transport, build_client_mux, build_server_mux, build_client_tls, uot_obj, apply_node_dns, fill_client_protocol, gen_outbound, server_users, build_server_tls, gen_config_server, get_node_by_id, parse_rule_set, geo_rule_set, strip_at, split_ports, read_proxy_list, gen_config, gen_proto_config, print_result, dispatch, main;
+let or_nil, set_if, nonempty, has_keys, is_table, exec_pair, lua_tostring, finalize, drop_underscore, pem_lines, both_set, ensure_version, get_log_level, add_ech_dns, asset_dir, check_geoview, geo_convert_srs, convert_geofile, get_ech_domain, build_ech, alpn_list, hysteria2_obfs, hysteria2_idle, hysteria2_keepalive, opt_num, mb_window, collect_hop_ports, hysteria_hop_interval, hysteria2_hop_times, client_realm, server_realm, decode_reserved, masque_header_map, ws_early_data, ua_headers, http_host_path, build_client_transport, build_server_transport, build_client_mux, build_server_mux, build_client_tls, uot_obj, apply_node_dns, fill_client_protocol, gen_outbound, server_users, build_server_tls, gen_config_server, get_node_by_id, parse_rule_set, geo_rule_set, strip_at, split_ports, read_proxy_list, gen_config, gen_proto_config, print_result, dispatch, main;
 
-let ech_domain = {};
+const ECH_DNS_TAG = "ech-dns";
 let local_version = null;
 let version_ge_1_14_0 = false;
 let version_ge_1_15_0 = false;
@@ -212,23 +212,54 @@ get_ech_domain = function(s) {
 	return domain;
 };
 
+add_ech_dns = function(dns, outbounds) {
+	let domains = [], seen = {};
+	for (let outbound in outbounds ?? []) {
+		let tls = outbound?.tls;
+		let ech = tls?.ech;
+		if (ech != null && ech.enabled && !ltruth(ech.config)) {
+			let query_name = ech.query_server_name ?? tls.server_name;
+			if (!ltruth(query_name) || query_name == "")
+				query_name = (ltruth(outbound.server) && api.datatypes.hostname(outbound.server)) ? outbound.server : null;
+			if (ltruth(query_name)) {
+				if (!seen[query_name]) {
+					push(domains, query_name);
+					seen[query_name] = true;
+				}
+				if (type(outbound.domain_resolver) != "object" || outbound.domain_resolver == null)
+					outbound.domain_resolver = {};
+				outbound.domain_resolver.server = ECH_DNS_TAG;
+			}
+		}
+	}
+	if (length(domains) > 0) {
+		push(dns.servers, {
+			tag: ECH_DNS_TAG,
+			type: "https",
+			server: "223.5.5.5"
+		});
+		if (dns.rules == null)
+			dns.rules = [];
+		unshift(dns.rules, {
+			domain: domains,
+			server: ECH_DNS_TAG
+		});
+	}
+};
+
 build_ech = function(node) {
 	let ech = { enabled: true };
-	let config = node.ech_config;
-	let qname = node.ech_query_server_name;
-	if (ltruth(config) && !ltruth(qname)) {
-		qname = get_ech_domain(config);
-		if (!ltruth(qname) && !(match(config, /-+[[:space:]]*BEGIN/) && match(config, /-+[[:space:]]*END/)))
+	let config = api.trim(node.ech_config ?? "");
+	let qname = api.trim(node.ech_query_server_name ?? "");
+	if (config != "" && qname == "") {
+		qname = get_ech_domain(config) ?? "";
+		if (qname == "" && !(match(config, /-+[[:space:]]*BEGIN/) && match(config, /-+[[:space:]]*END/)))
 			config = "-----BEGIN ECH CONFIGS-----\n" + replace(config, /[[:space:]]+/g, "") + "\n-----END ECH CONFIGS-----";
 	}
-	if (ltruth(qname)) {
+	if (qname != "")
 		ech.query_server_name = qname;
-		ech_domain[qname] = true;
-	} else if (ltruth(config)) {
+	else if (config != "")
 		ech.config = pem_lines(config);
-	} else if (ltruth(node.tls_serverName) && node.tls_serverName != "") {
-		ech_domain[node.tls_serverName] = true;
-	}
 	return ech;
 };
 
@@ -392,24 +423,24 @@ masque_header_map = function(node) {
 };
 
 ws_early_data = function(transport, ws_path) {
-	let path = api.UrlDecode(ws_path);
-	let path_dat = api.split(path, "?");
-	if (path_dat == null)
-		path_dat = [];
+	let raw = lor(ws_path, "/");
+	let qpos = index(raw, "?");
+	let path = qpos >= 0 ? substr(raw, 0, qpos) : raw;
+	let query = qpos >= 0 ? substr(raw, qpos + 1) : "";
 	let params = {};
-	let parts = api.split(path_dat[1], "&");
-	if (parts == null)
-		parts = [];
-	for (let v in parts) {
-		let t = api.split(v, "=");
-		if (t == null)
-			t = [];
-		if (t[0] != null)
-			params[t[0]] = t[1];
+	let query_params = [];
+	for (let v in gmatch(query, /[^&]+/g)) {
+		let dec = api.UrlDecode(v);
+		let eq = index(dec, "=");
+		let k = eq >= 0 ? substr(dec, 0, eq) : dec;
+		let val = eq >= 0 ? substr(dec, eq + 1) : null;
+		params[k] = val;
+		if (k != "ed" && k != "eh")
+			push(query_params, v);
 	}
 	let ed = tonumber(params.ed);
 	if (ed != null) {
-		transport.path = path_dat[0];
+		transport.path = length(query_params) > 0 ? (path + "?" + join("&", query_params)) : path;
 		transport.max_early_data = ed;
 	}
 	transport.early_data_header_name = lor(params.eh, "Sec-WebSocket-Protocol");
@@ -436,17 +467,16 @@ http_host_path = function(node) {
 
 build_client_transport = function(node) {
 	let transport = null;
-	if (node.transport == "tcp" && node.tcp_guise == "http" && lor(node.tcp_guise_http_host, "") != "") {
-		let path = "/";
-		if (ltruth(node.tcp_guise_http_path)) {
-			let first = node.tcp_guise_http_path[0];
-			path = (first == "" || !ltruth(first)) ? "/" : first;
-		}
+	if (node.transport == "tcp" && node.tcp_guise == "http") {
+		let path = node.tcp_guise_http_path;
+		if (type(path) == "array")
+			path = path[0];
 		transport = {
 			type: "http",
-			host: node.tcp_guise_http_host,
-			path: path
+			path: (ltruth(path) && path != "") ? path : "/"
 		};
+		if (ltruth(node.tcp_guise_http_host) && node.tcp_guise_http_host != "")
+			transport.host = node.tcp_guise_http_host;
 		set_if(transport, "headers", ua_headers(node.user_agent));
 	}
 	if (node.transport == "http") {
@@ -715,6 +745,7 @@ fill_client_protocol = function(node, result, tls, mux, transport) {
 		set_if(result, "pre_shared_key", node.wireguard_preSharedKey);
 		set_if(result, "reserved", node.wireguard_reserved);
 		set_if(result, "mtu", tonumber(node.wireguard_mtu));
+		set_if(result, "persistent_keepalive_interval", tonumber(node.wireguard_keepAlive));
 	}
 	if (node.protocol == "hysteria") {
 		let server_ports = [];
@@ -1237,6 +1268,7 @@ gen_config_server = function(node) {
 		outbounds: outbounds,
 		route: route
 	};
+	add_ech_dns(config.dns, config.outbounds);
 	for (let item in config.outbounds)
 		drop_underscore(item);
 	return finalize(config);
@@ -1440,25 +1472,27 @@ gen_config = function(var) {
 		if (!ltruth(NO_RUN) && ltruth(run_in_global))
 			api.log("  - 加载 Sing-Box URLTest 节点【" + lor(_node.remarks, "") + "】，子节点数量：" + length(lor(ut_nodes, [])));
 		let valid_nodes = [];
+		let valid_node_tags = {};
 		let ut_list = lor(ut_nodes, []);
 		for (let i = 0; i < length(ut_list); i++) {
 			let ut_node_id = ut_list[i];
 			let ut_node_tag = "ut-" + ut_node_id;
-			let is_new_ut_node = true;
+			let outbound_tag = null;
 			for (let outbound in outbounds) {
 				if (substr(lor(outbound.tag, ""), 0, length(ut_node_tag)) == ut_node_tag) {
-					is_new_ut_node = false;
-					push(valid_nodes, outbound.tag);
+					outbound_tag = outbound.tag;
 					break;
 				}
 			}
-			if (is_new_ut_node) {
-				let outbound_tag = gen_outbound_get_tag(flag, ut_node_id, ut_node_tag, {
+			if (!ltruth(outbound_tag)) {
+				outbound_tag = gen_outbound_get_tag(flag, ut_node_id, ut_node_tag, {
 					fragment: singbox_settings.fragment == "1" ? true : null,
 					record_fragment: singbox_settings.record_fragment == "1" ? true : null
 				});
-				if (ltruth(outbound_tag))
-					push(valid_nodes, outbound_tag);
+			}
+			if (ltruth(outbound_tag) && !valid_node_tags[outbound_tag]) {
+				valid_node_tags[outbound_tag] = true;
+				push(valid_nodes, outbound_tag);
 			}
 		}
 		if (length(valid_nodes) == 0)
@@ -1741,9 +1775,24 @@ gen_config = function(var) {
 				let bin = api.finded_com("geoview");
 				if (ltruth(bin)) {
 					let geo_file = asset_dir(lor(api.uci_get_c("@global_rules[0]", "v2ray_location_asset"), "/usr/share/v2ray/")) + "/geosite.dat";
-					let cmd = api.shellquote(bin) + " -type geosite -input " + api.shellquote(geo_file) + " | grep -q '^GFW$'";
-					if (api.sys.call(cmd) == 0)
-						domain_list = (domain_list == "") ? "geosite:gfw" : (domain_list + "\ngeosite:gfw");
+					let gfw_rule = null;
+					let cmd = api.shellquote(bin) + " -type geosite -input " + api.shellquote(geo_file) + " 2>/dev/null | grep -q '^GFW$'";
+					if (api.sys.call(cmd) == 0) {
+						gfw_rule = "geosite:gfw";
+					} else if (api.compare_versions(api.get_app_version("geoview"), ">=", "0.2.8")) {
+						let output = GEO_VAR.TO_SRS_PATH + "geosite-gfw.srs";
+						if (!api.fs.access(output)) {
+							api.fs.mkdirr(GEO_VAR.TO_SRS_PATH);
+							let conv = sprintf("%s -type geosite -action convert -input /usr/share/passwall/rules/gfwlist -list '*' -output %s -format srs",
+								api.shellquote(bin), api.shellquote(output));
+							if (api.exec_call(conv)[0] != 0)
+								api.fs.unlink(output);
+						}
+						if (api.fs.access(output))
+							gfw_rule = "rule-set:local:" + output;
+					}
+					if (gfw_rule != null)
+						domain_list = (domain_list == "") ? gfw_rule : (domain_list + "\n" + gfw_rule);
 				}
 				if (domain_list != "" || ip_list != "") {
 					node["GFW_Mode_List"] = "_default";
@@ -1906,6 +1955,26 @@ gen_config = function(var) {
 				if (e.invert == "1")
 					rule.invert = true;
 				push(rules, rule);
+			});
+			// Reject QUIC or UDP/443 traffic when sniffing did not resolve a domain.
+			push(rules, {
+				type: "logical",
+				mode: "and",
+				rules: [
+					{
+						type: "logical",
+						mode: "or",
+						rules: [
+							{ network: ["udp"], port: [443] },
+							{ protocol: ["quic"] }
+						]
+					},
+					{
+						domain_regex: [".+"],
+						invert: true
+					}
+				],
+				action: "reject"
 			});
 			if (use_gfw_list == "1" && chn_list == "0") {
 				push(rules, {
@@ -2211,17 +2280,7 @@ gen_config = function(var) {
 			server: "direct"
 		});
 	}
-	if (has_keys(ech_domain)) {
-		push(dns.servers, {
-			tag: "ech-dns",
-			type: "https",
-			server: "223.5.5.5"
-		});
-		let domain = [];
-		for (let line in ech_domain)
-			push(domain, line);
-		unshift(dns.rules, { domain: domain, server: "ech-dns" });
-	}
+	add_ech_dns(dns, outbounds);
 	let hosts_server = { tag: "hosts", type: "hosts" };
 	if (hosts_predefined != null && has_keys(hosts_predefined))
 		hosts_server.predefined = hosts_predefined;
@@ -2284,7 +2343,8 @@ gen_config = function(var) {
 			api.sys.call("printf '%s\n' " + api.shellquote(value["_id"]) + " >> " + api.shellquote(api.TMP_PATH + "/direct_node_list"));
 		if (!ltruth(value.detour) && !ltruth(value.bind_interface) && ltruth(value.server))
 			value.detour = "direct";
-		if (ltruth(value.server) && !api.datatypes.hostname(value.server) && !ltruth(value.realm))
+		if (ltruth(value.server) && !api.datatypes.hostname(value.server) && !ltruth(value.realm) &&
+		    value.domain_resolver != null && value.domain_resolver.server != ECH_DNS_TAG)
 			value.domain_resolver = null;
 		drop_underscore(value);
 	}
@@ -2300,7 +2360,8 @@ gen_config = function(var) {
 					port: value.server_port,
 					public_key: value.peer_public_key,
 					pre_shared_key: value.pre_shared_key,
-					allowed_ips: ["0.0.0.0/0"],
+					allowed_ips: ["0.0.0.0/0", "::/0"],
+					persistent_keepalive_interval: value.persistent_keepalive_interval,
 					reserved: value.reserved
 				}],
 				domain_resolver: {

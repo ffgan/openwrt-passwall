@@ -194,15 +194,23 @@ function migrate_client() {
 	migrate_option(cur, '@global[0]', 'tcp_node_socks_bind_local', 'node_socks_bind_local');
 	migrate_option(cur, '@global[0]', 'log_tcp', 'log_node');
 	cur.delete(CLIENT_CONFIG, '@global[0]', 'log_udp');
+	if (!option_exists(cur, CLIENT_CONFIG, '@global[0]', 'proxy_mode_preset'))
+		cur.set(CLIENT_CONFIG, '@global[0]', 'proxy_mode_preset', 'custom');
 	for (let s in sections(cur, CLIENT_CONFIG, 'acl_rule')) {
 		migrate_option(cur, s['.name'], 'tcp_node', 'node');
 		cur.delete(CLIENT_CONFIG, s['.name'], 'udp_node');
+		if (!option_exists(cur, CLIENT_CONFIG, s['.name'], 'proxy_mode_preset'))
+			cur.set(CLIENT_CONFIG, s['.name'], 'proxy_mode_preset', 'custom');
 	}
 	cur.commit(CLIENT_CONFIG);
 
 	let config_text = fs.readfile('/etc/config/passwall');
 	if (config_text != null)
 		fs.writefile('/etc/config/passwall', replace(config_text, /add_from/g, 'group'));
+
+	for (let path in fs.glob('/usr/share/passwall/rules/*.nft') ?? [])
+		fs.unlink(path);
+	rm_rf('/tmp/etc/passwall_tmp');
 
 	clean_luci_cache();
 	return 0;

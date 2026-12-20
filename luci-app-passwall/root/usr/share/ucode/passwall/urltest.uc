@@ -4,7 +4,7 @@
 // read UCI and start app.uc. The timed HTTP HEAD goes through passwall-tools.
 
 import * as api from 'passwall.api';
-import { readfile, unlink, lsdir } from 'fs';
+import { open, readfile, unlink, lsdir } from 'fs';
 import { read_cmd } from 'passwall.proc';
 
 let command_ok, bracket_host, curl_probe, split_lines, cleanup_socks, url_test_node;
@@ -103,9 +103,11 @@ url_test_node = function(node_id) {
 	let proxy = null;
 	let extra = null;
 	let flag = null;
+	let port = null;
+	let lock_fh = null;
 	if (ntype == "socks") {
 		let address = trim(api.uci_get_c(node_id, "address") ?? "");
-		let port = trim("" + (api.uci_get_c(node_id, "port") ?? ""));
+		port = trim("" + (api.uci_get_c(node_id, "port") ?? ""));
 		if (address == "" || port == "")
 			return "0";
 		proxy = "socks5h://" + bracket_host(address) + ":" + port;
@@ -114,10 +116,16 @@ url_test_node = function(node_id) {
 		if (username != "" && password != "")
 			extra = ["--proxy-user", username + ":" + password];
 	} else {
+		api.fs.mkdirr("/var/lock");
+		lock_fh = open("/var/lock/passwall_socks_auto_switch_test.lock", "ae");
+		if (lock_fh != null)
+			lock_fh.lock("x");
 		let base = 48900 + api.rand_int(0, 200);
-		let port = api.get_new_port(base, "tcp,udp");
-		if (port == null)
+		port = api.get_new_port(base, "tcp,udp");
+		if (port == null) {
+			if (lock_fh != null) { lock_fh.lock("u"); lock_fh.close(); }
 			return "0";
+		}
 		flag = "url_test_" + replace(node_id, /[^A-Za-z0-9_]/g, "_") + "_" + api.rand_int(10000, 99999);
 		command_ok([
 			"/usr/bin/env", "NO_REC_PROCESS=1",
@@ -132,12 +140,23 @@ url_test_node = function(node_id) {
 	}
 
 	command_ok(["/bin/sleep", "2"]);
+	if (lock_fh != null && api.occupied_ports("tcp")["" + port] == true) {
+		lock_fh.lock("u");
+		lock_fh.close();
+		lock_fh = null;
+	}
 	let probe = trim(api.uci_get_c("@global_other[0]", "url_test_url") ?? "");
 	if (probe == "")
 		probe = "https://www.google.com/generate_204";
+	// Warm up proxy chain before measuring latency.
+	curl_probe(proxy, extra, probe);
 	let result = curl_probe(proxy, extra, probe);
 	if (ntype != "socks" && flag != null)
 		cleanup_socks(flag);
+	if (lock_fh != null) {
+		lock_fh.lock("u");
+		lock_fh.close();
+	}
 	return result;
 };
 

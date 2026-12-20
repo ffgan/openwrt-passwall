@@ -201,11 +201,15 @@ gen_config = function(var) {
 		disablePathMTUDiscovery: ltruth(node.hysteria2_disable_mtu_discovery)
 	};
 	let stream_win = tonumber(node.hysteria2_stream_recv_win);
-	if (stream_win != null)
+	if (stream_win != null) {
 		quic.initStreamReceiveWindow = stream_win * 1048576;
+		quic.maxStreamReceiveWindow = stream_win * 1048576;
+	}
 	let conn_win = tonumber(node.hysteria2_conn_recv_win);
-	if (conn_win != null)
+	if (conn_win != null) {
 		quic.initConnReceiveWindow = conn_win * 1048576;
+		quic.maxConnReceiveWindow = conn_win * 1048576;
+	}
 	set_if(quic, "keepAlivePeriod", keep_alive(node.hysteria2_keep_alive_period));
 
 	let config = {

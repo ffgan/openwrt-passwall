@@ -6,7 +6,7 @@ import * as api from 'passwall.api';
 import { parseClashNode, parse_clash_sub_info } from 'passwall.clash_subconverter';
 import { lua_or as luaOr, truth as present } from 'passwall.text';
 import { hot_reload_pool } from 'passwall.reload_backend';
-let nonempty, luaNot, uci_get, uci_set, uci_del, uci_foreach, uci_save, str, log, flush_log_buffer, splitLit, at, last, parseQuery, slashQ, headTail, hostPort, cutHash, tlsAllow, asList, setFinalmask, normNet, setXhttpExtra, finishRemarks, singboxTransportBlocked, split_filter_keywords, prepare_keyword_filter, match_filter_keywords, is_filter_keyword, formatDate, get_subscribe_info, set_ss_implementation, applyWsHttp, fillCommonTransport, applySecurity, parseSSR, parseVmess, isURLEncodedPassword, parseShadowTLSParams, parseSS, parseTrojan, parseVless, parseHysteria, parseHysteria2, parseTuic, parseAnytls, parseNaive, parseSnell, processData, invokeCurl, splitCurlResult, passwallUaVersion, curl, groupAll, sameGroup, truncate_nodes, select_node, update_subscribe_info, listOf, new_node_id, update_node, blankLine, parse_link, local_pool, nodeOrSocks, is_ip_port, build_config, init_state, execute, log_traceback, acquire_lock, release_lock, main;
+let nonempty, luaNot, uci_get, uci_set, uci_del, uci_foreach, uci_save, str, log, flush_log_buffer, splitLit, at, last, parseQuery, slashQ, headTail, hostPort, cutHash, tlsAllow, asList, setFinalmask, normNet, setXhttpExtra, finishRemarks, singboxTransportBlocked, split_filter_keywords, prepare_keyword_filter, match_filter_keywords, is_filter_keyword, formatDate, get_subscribe_info, set_ss_implementation, applyWsHttp, fillCommonTransport, applySecurity, parseSSR, parseVmess, isURLEncodedPassword, parseShadowTLSParams, parseSS, parseTrojan, parseVless, parseHysteria, parseHysteria2, parseTuic, parseAnytls, parseNaive, parseSnell, parseWireGuard, parseSocksHttp, parseMasque, processData, invokeCurl, splitCurlResult, passwallUaVersion, curl, groupAll, sameGroup, truncate_nodes, select_node, update_subscribe_info, listOf, new_node_id, update_node, blankLine, parse_link, local_pool, nodeOrSocks, is_ip_port, build_config, init_state, execute, log_traceback, acquire_lock, release_lock, main;
 
 let cli = [];
 let restart_required = false;
@@ -23,6 +23,7 @@ let DEFAULT_TROJAN_TYPE = null;
 let DEFAULT_VMESS_TYPE = null;
 let DEFAULT_VLESS_TYPE = null;
 let DEFAULT_HYSTERIA2_TYPE = null;
+let DEFAULT_OTHER_TYPE = null;
 let core_has = {};
 let nodeResult = [];
 let isDebug = false;
@@ -776,9 +777,6 @@ parseSS = function(content, result, subAllow, subSsType) {
 		} else {
 			password = at(hostInfo, 0);
 		}
-		let decoded = api.UrlDecode(password ?? "");
-		if (isURLEncodedPassword(password) && decoded !== null && decoded !== false)
-			password = decoded;
 		let _method = lc(luaOr(method, "none"));
 		method = _method == "chacha20-poly1305" ? "chacha20-ietf-poly1305" : (_method == "xchacha20-poly1305" ? "xchacha20-ietf-poly1305" : _method);
 		result.method = method;
@@ -1184,20 +1182,23 @@ parseNaive = function(content, result, szType) {
 		let contents = splitLit(content, "@");
 		let auth = at(contents, 0) ?? "";
 		let idx = index(auth, ":");
-		if (idx < 0) {
-			auth = api.UrlDecode(auth);
-			idx = index(auth, ":");
-		}
 		if (idx >= 0) {
-			result.username = api.UrlDecode(substr(auth, 0, idx));
-			result.password = api.UrlDecode(substr(auth, idx + 1));
+			result.username = api.UrlDecode(replace(substr(auth, 0, idx), /\+/g, "%2B"));
+			result.password = api.UrlDecode(replace(substr(auth, idx + 1), /\+/g, "%2B"));
+		} else {
+			auth = api.UrlDecode(replace(auth, /\+/g, "%2B"));
+			idx = index(auth, ":");
+			if (idx >= 0) {
+				result.username = substr(auth, 0, idx);
+				result.password = substr(auth, idx + 1);
+			}
 		}
 		Info = slashQ(at(contents, 1) ?? "");
 	}
 	let query = splitLit(Info, "?");
 	let host_port = at(query, 0) ?? "";
 	let params = parseQuery(at(query, 1), false, true, false);
-	let hp = hostPort(host_port, null);
+	let hp = hostPort(host_port, "443");
 	result.address = hp[0];
 	result.port = hp[1];
 	result.tls_serverName = params.sni;
@@ -1245,6 +1246,184 @@ parseSnell = function(content, result) {
 	return result;
 };
 
+parseWireGuard = function(content, result, subOther) {
+	if (subOther == "sing-box" && has_singbox)
+		result.type = "sing-box";
+	else if (subOther == "xray" && has_xray)
+		result.type = "Xray";
+	else {
+		log("跳过 WireGuard 节点，因未安装 WireGuard 核心程序 Xray 或 Sing-box。");
+		return null;
+	}
+	result.protocol = "wireguard";
+	let cut = cutHash(content);
+	content = cut[0];
+	result.remarks = cut[1];
+	let at_pos = index(content, "@");
+	if (at_pos < 0)
+		return null;
+	result.wireguard_secret_key = api.UrlDecode(replace(substr(content, 0, at_pos), /\+/g, "%2B"));
+	let rest = substr(content, at_pos + 1);
+	let query = splitLit(rest, "?");
+	let host_port = at(query, 0) ?? "";
+	let params = parseQuery(at(query, 1), true, true, true);
+	let hp = hostPort(host_port, "51820");
+	result.address = hp[0];
+	result.port = hp[1];
+	result.wireguard_public_key = params.publickey;
+	result.wireguard_preSharedKey = params.presharedkey;
+	let addrs = [];
+	let raw_addrs = (params.address ?? params.ip ?? "") + "," + (params.ipv6 ?? "");
+	for (let v in split(raw_addrs, /[,\s]+/)) {
+		if (v != "")
+			push(addrs, v);
+	}
+	result.wireguard_local_address = addrs;
+	result.wireguard_reserved = params.reserved;
+	result.wireguard_mtu = luaOr(params.mtu, "1420");
+	result.wireguard_keepAlive = luaOr(params["persistent-keepalive"], luaOr(params.keepalive, "0"));
+	setFinalmask(result, params.fm);
+	return result;
+};
+
+parseSocksHttp = function(content, result, szType, subAllow, subOther) {
+	if (subOther == "sing-box" && has_singbox)
+		result.type = "sing-box";
+	else if (subOther == "xray" && has_xray)
+		result.type = "Xray";
+	else {
+		log("跳过 " + szType + " 节点，因未安装 " + szType + " 核心程序 Xray 或 Sing-box。");
+		return null;
+	}
+	result.protocol = (szType == "http" || szType == "https") ? "http" : "socks";
+	let cut = cutHash(content);
+	content = cut[0];
+	result.remarks = cut[1];
+	let query = splitLit(content, "?");
+	let Info = at(query, 0) ?? "";
+	let base64_auth = false;
+	if (result.protocol == "socks" && index(Info, "@") < 0 && index(Info, ":") < 0) {
+		Info = api.base64Decode(api.UrlDecode(replace(Info, /\+/g, "%2B"))) ?? Info;
+		base64_auth = true;
+	}
+	let at_pos = index(Info, "@");
+	let auth = at_pos >= 0 ? substr(Info, 0, at_pos) : "";
+	let host_port = at_pos >= 0 ? substr(Info, at_pos + 1) : Info;
+	if (result.protocol == "socks" && auth != "" && index(auth, ":") < 0) {
+		auth = api.base64Decode(api.UrlDecode(replace(auth, /\+/g, "%2B"))) ?? auth;
+		base64_auth = true;
+	}
+	let colon = index(auth, ":");
+	result.username = colon >= 0 ? substr(auth, 0, colon) : auth;
+	result.password = colon >= 0 ? substr(auth, colon + 1) : "";
+	if (!base64_auth) {
+		result.username = api.UrlDecode(replace(result.username, /\+/g, "%2B"));
+		result.password = api.UrlDecode(replace(result.password, /\+/g, "%2B"));
+	}
+	let params = parseQuery(at(query, 1), true, true, true);
+	let def_port = result.protocol == "socks" ? "1080" : (szType == "https" ? "443" : "80");
+	let hp = hostPort(host_port, def_port);
+	result.address = hp[0];
+	result.port = hp[1];
+	result.transport = result.type == "Xray" ? "raw" : "tcp";
+	result.uot = params.uot;
+	result.tcp_fast_open = params.tfo;
+	result.tls = szType == "https" ? "1" : "0";
+	if (result.tls == "1") {
+		result.tls_serverName = params.sni;
+		result.alpn = params.alpn;
+		let insecure = params.allowinsecure ?? params.insecure ?? params.allow_insecure;
+		result.tls_allowInsecure = (insecure == "1" || insecure == "0") ? insecure : (subAllow ? "1" : "0");
+		result.tls_pinSHA256 = params.pcs;
+		result.tls_CertByName = params.vcn;
+		if (nonempty(params.fp)) {
+			result.utls = "1";
+			result.fingerprint = params.fp;
+		}
+		if (nonempty(params.ech)) {
+			result.ech = "1";
+			result.ech_config = params.ech;
+		}
+	}
+	return result;
+};
+
+parseMasque = function(content, result, subAllow, subOther) {
+	let cut = cutHash(content);
+	content = cut[0];
+	result.remarks = cut[1];
+	let query = splitLit(content, "?");
+	let head = at(query, 0) ?? "";
+	let at_pos = index(head, "@");
+	let auth = at_pos >= 0 ? substr(head, 0, at_pos) : "";
+	let host_port = at_pos >= 0 ? substr(head, at_pos + 1) : head;
+	let params = parseQuery(at(query, 1), true, true, true);
+	let public_key = params.publickey ?? params["public-key"] ?? params.public_key;
+	let warp = nonempty(public_key);
+	let alpn = params.alpn ?? params.vhttp ?? params.network ?? "h3";
+	let use_xray = warp || alpn == "h2" || nonempty(params.fm);
+	if ((use_xray || subOther == "xray") && has_xray)
+		result.type = "Xray";
+	else if (!use_xray && subOther == "sing-box" && has_singbox)
+		result.type = "sing-box";
+	else {
+		log("跳过 masque 节点，因未安装 masque 核心程序 Xray 或 Sing-box。");
+		return null;
+	}
+	result.protocol = "masque";
+	let hp = hostPort(host_port, "443");
+	result.address = hp[0];
+	result.port = hp[1];
+	if (!warp) {
+		let colon = index(auth, ":");
+		result.username = api.UrlDecode(replace(colon >= 0 ? substr(auth, 0, colon) : auth, /\+/g, "%2B"));
+		if (colon >= 0)
+			result.password = api.UrlDecode(replace(substr(auth, colon + 1), /\+/g, "%2B"));
+	}
+	result.masque_path = params.path;
+	result.tls_serverName = params.sni;
+	result.tls_pinSHA256 = params.pcs;
+	if (nonempty(params.ech)) {
+		result.ech = "1";
+		result.ech_config = params.ech;
+	}
+	if (nonempty(params.headers)) {
+		let headers = api.jsonc.parse(params.headers);
+		if (type(headers) == "object" && headers != null) {
+			let lines = [];
+			for (let k, v in headers) {
+				if (lc(k) == "user-agent")
+					result.user_agent = v;
+				else
+					push(lines, k + ": " + v);
+			}
+			result.masque_headers = join("\\n", lines);
+		}
+	}
+	if (result.type == "Xray") {
+		result.masque_warp = warp ? "1" : "0";
+		if (warp) {
+			let priv = params.privatekey ?? params["private-key"] ?? params.private_key ?? api.UrlDecode(replace(auth, /\+/g, "%2B"));
+			result.masque_warp_private_key = replace(replace(priv ?? "", /\r\n?/g, "\n"), /\n/g, "\\n");
+			result.masque_warp_public_key = replace(replace(public_key ?? "", /\r\n?/g, "\n"), /\n/g, "\\n");
+			let addrs = [];
+			for (let v in split((params.address ?? params.ip ?? "") + "," + (params.ipv6 ?? ""), /[,\s]+/)) {
+				if (v != "")
+					push(addrs, v);
+			}
+			result.masque_warp_address = addrs;
+		}
+		result.alpn = alpn;
+		result.tls_CertByName = params.vcn;
+		setFinalmask(result, params.fm);
+	} else {
+		let insecure = params.allowinsecure ?? params.insecure;
+		result.tls_allowInsecure = (insecure == "1" || insecure == "0") ? insecure : (subAllow ? "1" : "0");
+		result.tls_disable_sni = params.disable_sni;
+	}
+	return result;
+};
+
 processData = function(szType, content, add_mode, group, sub_cfg) {
 	let subAllow = DEFAULT_ALLOWINSECURE;
 	let subSs = DEFAULT_SS_TYPE;
@@ -1252,6 +1431,7 @@ processData = function(szType, content, add_mode, group, sub_cfg) {
 	let subVmess = DEFAULT_VMESS_TYPE;
 	let subVless = DEFAULT_VLESS_TYPE;
 	let subHy2 = DEFAULT_HYSTERIA2_TYPE;
+	let subOther = DEFAULT_OTHER_TYPE;
 	let subUp = 1000;
 	let subDown = 1000;
 	if (sub_cfg) {
@@ -1272,6 +1452,9 @@ processData = function(szType, content, add_mode, group, sub_cfg) {
 		let hysteria2_type = luaOr(sub_cfg.hysteria2_type, "global");
 		if (hysteria2_type != "global" && core_has[hysteria2_type])
 			subHy2 = hysteria2_type;
+		let other_type = luaOr(sub_cfg.other_type, "global");
+		if (other_type != "global" && core_has[other_type])
+			subOther = other_type;
 		subUp = sub_cfg.hysteria_up_mbps;
 		subDown = sub_cfg.hysteria_down_mbps;
 	}
@@ -1387,6 +1570,12 @@ processData = function(szType, content, add_mode, group, sub_cfg) {
 			return null;
 		}
 		parsed = parseSnell(content, result);
+	} else if (szType == "wireguard") {
+		parsed = parseWireGuard(content, result, subOther);
+	} else if (szType == "socks" || szType == "socks5" || szType == "socks5h" || szType == "http" || szType == "https") {
+		parsed = parseSocksHttp(content, result, szType, subAllow, subOther);
+	} else if (szType == "masque") {
+		parsed = parseMasque(content, result, subAllow, subOther);
 	} else {
 		log("暂时不支持 " + szType + " 类型的节点订阅，跳过此节点。");
 		return null;
@@ -1521,6 +1710,19 @@ truncate_nodes = function(group) {
 select_node = function(nodes, config, parentConfig) {
 	if (config.currentNode) {
 		let server = null;
+		if (present(parentConfig) && parentConfig.usedNodes == null)
+			parentConfig.usedNodes = {};
+		let usedNodes = present(parentConfig) ? parentConfig.usedNodes : config.usedNodes;
+		let current_id = config.currentNode[".name"] ?? config.currentNode.Socks;
+		if (usedNodes != null) {
+			let available = [];
+			for (let node in nodes) {
+				let used_by = usedNodes[node[".name"]];
+				if (used_by == null || used_by == current_id)
+					push(available, node);
+			}
+			nodes = available;
+		}
 		if (present(config.currentNode.Socks))
 			server = config.currentNode.Socks;
 		if (present(config.currentNode[".name"])) {
@@ -1604,7 +1806,7 @@ select_node = function(nodes, config, parentConfig) {
 			if (config.log === null || config.log === true)
 				log("保留【" + config.remarks + "】本地节点：" + (config.currentNode.remarks ?? server));
 		}
-		if (!present(parentConfig) && !present(server)) {
+		if (!present(parentConfig) && usedNodes == null && !present(server)) {
 			let picked = null;
 			let group = config.currentNode.group;
 			for (let node in nodes) {
@@ -1622,10 +1824,14 @@ select_node = function(nodes, config, parentConfig) {
 			}
 		}
 		if (present(server)) {
+			if (usedNodes != null)
+				usedNodes[server] = current_id;
 			if (present(parentConfig))
 				config.set(parentConfig, server);
 			else
 				config.set(config, server);
+		} else if (usedNodes != null && config.delete != null) {
+			config.delete(config);
 		}
 	} else if (!present(parentConfig)) {
 		config.set(config, "");
@@ -1996,15 +2202,20 @@ build_config = function() {
 	});
 
 	let haIndex = 0;
+	let haUsed = {};
 	uci_foreach("haproxy_config", function(t) {
 		haIndex++;
 		let idx = haIndex;
 		let opt = "lbss";
 		let currentId = t[opt];
 		let sectionName = t[".name"];
+		let port = t.haproxy_port ?? "";
+		if (haUsed[port] == null)
+			haUsed[port] = {};
 		push(CONFIG, {
 			log: true,
 			id: sectionName,
+			usedNodes: haUsed[port],
 			remarks: "HAProxy负载均衡节点列表[" + idx + "]",
 			currentNode: present(currentId) ? uci_get(currentId) : null,
 			set: function(o, server) {
@@ -2253,6 +2464,7 @@ init_state = function() {
 	DEFAULT_VMESS_TYPE = api.get_core("vmess_type", [[has_xray, "xray"], [has_singbox, "sing-box"]]);
 	DEFAULT_VLESS_TYPE = api.get_core("vless_type", [[has_reality, "reality"], [has_xray, "xray"], [has_singbox, "sing-box"]]);
 	DEFAULT_HYSTERIA2_TYPE = api.get_core("hysteria2_type", [[has_hysteria2, "hysteria2"], [has_singbox, "sing-box"], [has_xray, "xray"]]);
+	DEFAULT_OTHER_TYPE = api.get_core("other_type", [[has_singbox, "sing-box"], [has_xray, "xray"]]);
 
 	nodes_table = [];
 	let valid = api.get_valid_nodes();

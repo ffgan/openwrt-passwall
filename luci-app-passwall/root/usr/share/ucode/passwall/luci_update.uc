@@ -1,6 +1,6 @@
 'use strict';
 
-import { writefile, unlink, lsdir, access, popen } from 'fs';
+import { readfile, writefile, unlink, lsdir, access, popen } from 'fs';
 
 let command_rc, safe_dir, safe_status, main;
 
@@ -35,6 +35,9 @@ main = function(argv) {
 	if (!safe_dir(dir) || !safe_status(status))
 		exit(1);
 
+	let acl_file = "/usr/share/rpcd/acl.d/luci-app-passwall.json";
+	let acl_before = readfile(acl_file);
+
 	let argv_apk = ["apk", "add", "--allow-untrusted"];
 	if (force == "1") {
 		push(argv_apk, "--force-reinstall");
@@ -55,7 +58,10 @@ main = function(argv) {
 					unlink("/tmp/" + name);
 			}
 		}
-		if (access("/etc/init.d/rpcd", "x"))
+		// rpcd only reads ACL definitions at startup. Restart it only when the ACL
+		// file actually changed, so in-place updates no longer drop the web session.
+		let acl_after = readfile(acl_file);
+		if (acl_before != acl_after && access("/etc/init.d/rpcd", "x"))
 			command_rc(["/etc/init.d/rpcd", "restart"]);
 		if (access("/etc/init.d/uhttpd", "x"))
 			command_rc(["/etc/init.d/uhttpd", "reload"]);

@@ -134,8 +134,21 @@ function bin(name, fallback) {
 	return utils.first_type(cfg('@global_app[0]', name + '_file'), fallback ?? name);
 }
 
+function prepare_geodata() {
+	let asset = replace(cfg('@global_rules[0]', 'v2ray_location_asset', '/usr/share/v2ray/'), /\/+$/, '');
+	let dir = utils.TMP_PATH2 + '/geodata';
+	api.fs.mkdirr(dir);
+	for (let src in fs.glob(asset + '/*.dat') ?? []) {
+		let name = fs.basename(src);
+		let dst = dir + '/' + name;
+		fs.unlink(dst);
+		fs.symlink(src, dst);
+	}
+	return dir;
+}
+
 function launch_core(file, name, logfile, args, env) {
-	let asset = cfg('@global_rules[0]', 'v2ray_location_asset', '/usr/share/v2ray/');
+	let asset = prepare_geodata();
 	let launch_env = {
 		V2RAY_LOCATION_ASSET: asset, XRAY_LOCATION_ASSET: asset,
 		ENABLE_DEPRECATED_GEOSITE: 'true', ENABLE_DEPRECATED_GEOIP: 'true',
@@ -343,7 +356,8 @@ export function run_chinadns_ng(raw) {
 		_FLAG: o._flag, _NODE: o._node, _LISTEN_PORT: o._listen_port, _DNS_LOCAL: o._dns_local,
 		_DNS_TRUST: o._dns_trust, _USE_DIRECT_LIST: o._use_direct_list, _USE_PROXY_LIST: o._use_proxy_list,
 		_USE_BLOCK_LIST: o._use_block_list, _GFWLIST: o._gfwlist, _CHNLIST: o._chnlist,
-		_NO_IPV6_TRUST: o._no_ipv6_trust, _DEFAULT_MODE: o._default_mode, _DEFAULT_TAG: o._default_tag,
+		_NO_IPV6_TRUST: o._no_ipv6_trust, _DEFAULT_MODE: o._default_mode,
+		_USE_SHUNT_RULES: o._use_shunt_rules ?? '0', _DEFAULT_TAG: o._default_tag,
 		_NFTFLAG: state.nftflag, _NO_LOGIC_LOG: o._no_logic_log, _FILTER_HTTPS: o._filter_https, _LOG_FILE: logfile
 	};
 	for (let key, val in map)
@@ -857,6 +871,7 @@ export function start_global() {
 			launch_core(utils.first_type('ssr-redir'), 'ssr-redir', logfile, ['-c', config, '-v', '-u']);
 		} else if (type_name == 'ss-rust') {
 			c.local_redir_port = state.REDIR_PORT; c.local_socks_address = socks_bind; c.local_socks_port = socks_port;
+			if (state.PROXY_IPV6 == '1') c.local_redir_address = '::';
 			if (http_port != '0') c.local_http_port = http_port;
 			if (state.TCP_PROXY_WAY == 'tproxy') c.tcp_tproxy = 'true';
 			c.plugin_sh = replace(config, /\.json$/, '_plugin.sh');
@@ -895,6 +910,19 @@ function helper_args(object) {
 	return args;
 }
 
+function has_all_ports(ports) {
+	return ports == '1:65535' || ports == '1-65535';
+}
+
+// TCP 和 UDP 共用 DNS，任一协议默认直连且未排除全部端口时，都需要补充分流域名。
+function need_shunt_rules(tcp_mode, udp_mode, tcp_ports, udp_ports) {
+	if (tcp_ports == 'default') tcp_ports = state.TCP_NO_REDIR_PORTS;
+	if (udp_ports == 'default') udp_ports = state.UDP_NO_REDIR_PORTS;
+	if (tcp_mode == 'disable' && !has_all_ports(tcp_ports)) return true;
+	if (udp_mode == 'disable' && !has_all_ports(udp_ports)) return true;
+	return false;
+}
+
 function add_dnsmasq_rule(flag, path, conf, port, tun_dns, china_dns, opts) {
 	let object = {
 		FLAG: flag, TMP_DNSMASQ_PATH: path, DNSMASQ_CONF_FILE: conf,
@@ -904,6 +932,7 @@ function add_dnsmasq_rule(flag, path, conf, port, tun_dns, china_dns, opts) {
 		USE_PROXY_LIST: opts.use_proxy_list ?? state.USE_PROXY_LIST, USE_BLOCK_LIST: opts.use_block_list ?? state.USE_BLOCK_LIST,
 		USE_GFW_LIST: opts.use_gfw_list ?? state.USE_GFW_LIST, CHN_LIST: opts.chn_list ?? state.CHN_LIST,
 		NODE: opts.node ?? state.NODE, DEFAULT_PROXY_MODE: opts.proxy_mode ?? state.TCP_PROXY_MODE,
+		USE_SHUNT_RULES: opts.use_shunt_rules ?? '0',
 		NO_PROXY_IPV6: opts.no_ipv6 ?? state.DNSMASQ_FILTER_PROXY_IPV6 ?? '0',
 		NFTFLAG: state.nftflag ?? '0', NO_LOGIC_LOG: opts.no_logic_log ?? '0'
 	};
@@ -914,9 +943,21 @@ export function start_dns() {
 	api.log('DNS域名解析：');
 	let direct_mode = get_direct_dns_mode();
 	let china_local = state.LOCAL_DNS;
+	let use_shunt_rules = need_shunt_rules(state.TCP_PROXY_MODE, state.UDP_PROXY_MODE, state.TCP_NO_REDIR_PORTS, state.UDP_NO_REDIR_PORTS) ? '1' : '0';
 	let acl_dnsmasq = false;
 	api.uci_foreach_c('acl_rule', function(s) {
-		if (s.enabled == '1' && s.dns_shunt == 'dnsmasq') acl_dnsmasq = true;
+		if (s.enabled != '1') return;
+		if (s.dns_shunt == 'dnsmasq') acl_dnsmasq = true;
+		if (state.ENABLED_ACLS == '1' && use_shunt_rules == '0' &&
+		    (state.TCP_PROXY_MODE == 'disable' || state.UDP_PROXY_MODE == 'disable')) {
+			if ((s.mode ?? '1') == '0') return;
+			let acl_node = s.node ?? '';
+			if (acl_node != 'default' && acl_node != state.NODE && (s.use_global_config ?? '0') != '1') return;
+			let tcp_ports = s.tcp_no_redir_ports ?? state.TCP_NO_REDIR_PORTS;
+			let udp_ports = s.udp_no_redir_ports ?? state.UDP_NO_REDIR_PORTS;
+			if (need_shunt_rules(state.TCP_PROXY_MODE, state.UDP_PROXY_MODE, tcp_ports, udp_ports))
+				use_shunt_rules = '1';
+		}
 	});
 	let direct_dns = '';
 	if (direct_mode == 'udp') {
@@ -964,7 +1005,6 @@ export function start_dns() {
 		for (let key, val in direct_dns_options()) o[key] = val;
 		if (cfg('@global[0]', 'remote_fakedns', '0') == '1') { o.remote_fakedns = '1'; state.USE_FAKEDNS = '1'; }
 		run_core(state.DNS_MODE, o);
-		state.TCP_PROXY_DNS = '1';
 	} else if (state.DNS_MODE == 'udp' || state.DNS_MODE == 'tcp') {
 		let proto = state.DNS_MODE;
 		state[proto == 'udp' ? 'UDP_PROXY_DNS' : 'TCP_PROXY_DNS'] = '1';
@@ -994,7 +1034,8 @@ export function start_dns() {
 			REMOTE_DNS: remote, DNS_MODE: state.DNS_MODE,
 			TUN_DNS: state.TUN_DNS, USE_DIRECT_LIST: state.USE_DIRECT_LIST, USE_PROXY_LIST: state.USE_PROXY_LIST,
 			USE_BLOCK_LIST: state.USE_BLOCK_LIST, USE_GFW_LIST: state.USE_GFW_LIST, CHN_LIST: state.CHN_LIST,
-			NODE: state.NODE, DEFAULT_PROXY_MODE: state.TCP_PROXY_MODE, NO_PROXY_IPV6: state.FILTER_PROXY_IPV6,
+			NODE: state.NODE, DEFAULT_PROXY_MODE: state.TCP_PROXY_MODE, USE_SHUNT_RULES: use_shunt_rules,
+			NO_PROXY_IPV6: state.FILTER_PROXY_IPV6,
 			NFTFLAG: state.nftflag, SUBNET: cfg('@global[0]', 'remote_dns_client_ip', '0'),
 			NO_LOGIC_LOG: state.NO_LOGIC_LOG ?? '0', LOG: cfg('@global[0]', 'log_smartdns', '0'),
 			LOG_LEVEL: cfg('@global[0]', 'smartdns_log_level', 'error'),
@@ -1023,7 +1064,8 @@ export function start_dns() {
 			_dns_trust: state.TUN_DNS, _no_ipv6_trust: state.FILTER_PROXY_IPV6,
 			_use_direct_list: state.USE_DIRECT_LIST, _use_proxy_list: state.USE_PROXY_LIST,
 			_use_block_list: state.USE_BLOCK_LIST, _gfwlist: state.USE_GFW_LIST, _chnlist: state.CHN_LIST,
-			_default_mode: state.TCP_PROXY_MODE, _default_tag: cfg('@global[0]', 'chinadns_ng_default_tag', 'smart'),
+			_default_mode: state.TCP_PROXY_MODE, _use_shunt_rules: use_shunt_rules,
+			_default_tag: cfg('@global[0]', 'chinadns_ng_default_tag', 'smart'),
 			_no_logic_log: '0', _node: state.NODE, _filter_https: cfg('@global[0]', 'force_https_soa', '0'),
 			_log: cfg('@global[0]', 'log_chinadns_ng', '0') }) != 0) return 1;
 		state.USE_DEFAULT_DNS = 'chinadns_ng';
@@ -1031,7 +1073,7 @@ export function start_dns() {
 	}
 	if (state.DNS_REDIRECT == '0') {
 		command(['/usr/bin/ucode', LIBEXEC + '/helper_dnsmasq.uc', 'stretch'], true);
-		add_dnsmasq_rule('default', state.GLOBAL_DNSMASQ_CONF_PATH, state.GLOBAL_DNSMASQ_CONF, '', state.TUN_DNS, china_listen, {});
+		add_dnsmasq_rule('default', state.GLOBAL_DNSMASQ_CONF_PATH, state.GLOBAL_DNSMASQ_CONF, '', state.TUN_DNS, china_listen, { use_shunt_rules });
 		api.uci_del('dhcp', '@dnsmasq[0]', 'min_cache_ttl');
 		api.uci_save(null, 'dhcp', true);
 		// 25.12's ucode uci cursor has no add_list. Commit the cursor first,
@@ -1043,7 +1085,7 @@ export function start_dns() {
 	} else {
 		let port = utils.get_new_port(11400);
 		let conf = GLOBAL_ACL + '/dnsmasq.conf', path = GLOBAL_ACL + '/dnsmasq.d';
-		if (add_dnsmasq_rule('default', path, conf, port, state.TUN_DNS, china_listen, {}) != 0 ||
+		if (add_dnsmasq_rule('default', path, conf, port, state.TUN_DNS, china_listen, { use_shunt_rules }) != 0 ||
 		    command([utils.first_type('dnsmasq'), '--test', '-C', conf], true) != 0) {
 			api.log('DNS 配置生成或校验失败。');
 			return 1;
@@ -1229,6 +1271,8 @@ export function acl_app() {
 				}
 				utils.set_cache_var('node_' + node + '_' + dns_key, fwd);
 			}
+			let acl_shunt_rules = need_shunt_rules(proxy_mode, s.udp_proxy_mode ?? state.UDP_PROXY_MODE,
+				s.tcp_no_redir_ports ?? state.TCP_NO_REDIR_PORTS, s.udp_no_redir_ports ?? state.UDP_NO_REDIR_PORTS) ? '1' : '0';
 			let china = '0';
 			if (shunt == 'chinadns-ng' && utils.first_type('chinadns-ng')) {
 				if (filter6 == '1') dns_filter6 = '0';
@@ -1240,7 +1284,7 @@ export function acl_app() {
 				run_chinadns_ng({ _flag: sid, _listen_port: cp, _dns_local: local,
 					_dns_trust: '127.0.0.1#' + fwd, _no_ipv6_trust: filter6,
 					_use_direct_list: direct, _use_proxy_list: proxy, _use_block_list: block,
-					_gfwlist: gfw, _chnlist: chn, _default_mode: proxy_mode,
+					_gfwlist: gfw, _chnlist: chn, _default_mode: proxy_mode, _use_shunt_rules: acl_shunt_rules,
 					_default_tag: s.chinadns_ng_default_tag ?? 'smart', _no_logic_log: '1',
 					_node: node, _filter_https: s.force_https_soa ?? '0', _log: s.log_chinadns_ng ?? '0' });
 				use_default = 'chinadns_ng';
@@ -1251,7 +1295,7 @@ export function acl_app() {
 			add_dnsmasq_rule(sid, path + '/dnsmasq.d', path + '/dnsmasq.conf', dp, '127.0.0.1#' + fwd, china, {
 				use_default_dns: use_default, use_direct_list: direct, use_proxy_list: proxy,
 				use_block_list: block, use_gfw_list: gfw, chn_list: chn, node: node,
-				proxy_mode: proxy_mode, no_ipv6: dns_filter6, no_logic_log: '1'
+				proxy_mode: proxy_mode, use_shunt_rules: acl_shunt_rules, no_ipv6: dns_filter6, no_logic_log: '1'
 			});
 			launch_core(utils.first_type('dnsmasq'), 'dnsmasq_' + sid, '/dev/null',
 			            ['-C', path + '/dnsmasq.conf', '-x', path + '/dnsmasq.pid']);

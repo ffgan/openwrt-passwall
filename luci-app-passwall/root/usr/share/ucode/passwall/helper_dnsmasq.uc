@@ -122,10 +122,13 @@ logic_restart = function(var) {
 			api.uci_set("dhcp", "@dnsmasq[0]", "server", dns_table);
 			api.uci_save(null, "dhcp", true);
 		}
-		api.sys.call("/etc/init.d/dnsmasq restart >/dev/null 2>&1");
+		let status = api.sys.call("/etc/init.d/dnsmasq restart >/dev/null 2>&1");
 		restore_servers();
+		if (status != 0)
+			exit(1);
 	} else {
-		api.sys.call("/etc/init.d/dnsmasq restart >/dev/null 2>&1");
+		if (api.sys.call("/etc/init.d/dnsmasq restart >/dev/null 2>&1") != 0)
+			exit(1);
 	}
 	if (LOG == "1")
 		api.log("重启 dnsmasq 服务");
@@ -252,7 +255,7 @@ add_rule = function(var) {
 	let CACHE_DNS_PATH = CACHE_PATH + "/" + CACHE_FLAG;
 	let CACHE_TEXT_FILE = CACHE_DNS_PATH + ".txt";
 	let USE_CHINADNS_NG = "0";
-	let IS_SHUNT_NODE = api.uci_get_c(NODE, "protocol") == "_shunt";
+	let USE_SHUNT_RULES = var["-USE_SHUNT_RULES"] == "1" && api.uci_get_c(NODE, "protocol") == "_shunt";
 	let USE_GEOVIEW = api.uci_get_c("@global_rules[0]", "enable_geoview");
 
 	let list1 = {};
@@ -372,21 +375,23 @@ add_rule = function(var) {
 			if (api.fs.stat(rule_file, "type") == "reg")
 				new_rules += api.md5_file(rule_file);
 		}
-		let SHUNT_LIST = "";
-		if (IS_SHUNT_NODE) {
-			let t = api.uci_get_c(NODE);
+		new_rules += ":shunt:v3:" + (USE_SHUNT_RULES ? "1" : "0") + ":" + (USE_GEOVIEW ?? "0");
+		if (USE_SHUNT_RULES) {
+			let node = api.uci_get_c(NODE);
+			let rules = [];
 			api.uci_foreach_c("shunt_rules", (s) => {
-				let _node_id = t[s[".name"]];
-				if (ltruth(_node_id) && t["shunt_group"] == s.group) {
-					let node_tag = (substr(_node_id, 0, 1) == "_") ? "not-node" : "node";
-					let domain_list = s.domain_list;
-					if (domain_list == null || domain_list === false)
-						domain_list = "";
-					SHUNT_LIST = SHUNT_LIST + domain_list + node_tag;
-				}
+				if (ltruth(node[s[".name"]]) && node.shunt_group == s.group)
+					push(rules, s.domain_list ?? "");
 			});
+			let domains = join("\n", rules);
+			if (USE_GEOVIEW == "1" && index(domains, "geosite:") >= 0) {
+				let dir = replace(api.uci_get_c("@global_rules[0]", "v2ray_location_asset") ?? "/usr/share/v2ray/", /\/+$/, "");
+				let path = dir + "/geosite.dat";
+				let st = api.fs.stat(path);
+				new_rules += path + ":" + (st?.mtime ?? 0) + ":" + (st?.size ?? 0);
+			}
+			new_rules += api.md5_string(domains);
 		}
-		new_rules = new_rules + api.md5_string(SHUNT_LIST);
 		return "" + TMP_DNSMASQ_PATH + DNSMASQ_CONF_FILE + DEFAULT_DNS + LOCAL_DNS + TUN_DNS + USE_DEFAULT_DNS + CHINADNS_DNS + USE_DIRECT_LIST + USE_PROXY_LIST + USE_BLOCK_LIST + USE_GFW_LIST + CHN_LIST + DEFAULT_PROXY_MODE + NO_PROXY_IPV6 + address_md5 + new_rules + NFTFLAG;
 	}
 
@@ -640,67 +645,60 @@ add_rule = function(var) {
 			}
 		}
 
-		if (IS_SHUNT_NODE && USE_CHINADNS_NG == "0" && only_global != 1) {
-			let t = api.uci_get_c(NODE);
-			let default_node_id = t["default_node"];
-			if (default_node_id == null || default_node_id === false)
-				default_node_id = "_direct";
-			api.uci_foreach_c("shunt_rules", (s) => {
-				let _node_id = t[s[".name"]];
-				if (ltruth(_node_id) && t["shunt_group"] == s.group) {
-					if (_node_id == "_default")
-						_node_id = default_node_id;
-					fwd_dns = TUN_DNS;
-					let sets = [
-						setflag_4 + "psw_shunt",
-						setflag_6 + "psw_shunt6"
-					];
-					if (FLAG != "default") {
-						sets = [
-							setflag_4 + "psw_" + FLAG + "_shunt",
-							setflag_6 + "psw_" + FLAG + "_shunt6"
-						];
-					}
-					let domain_list = s.domain_list;
-					if (domain_list == null || domain_list === false)
-						domain_list = "";
-					let geosite_arg = "";
-					for (let line in gmatch(domain_list, /[^\r\n]+/g)) {
-						if (line != "" && index(line, "#") < 0 && index(line, "regexp:") < 0 && index(line, "ext:") < 0 && index(line, "rule-set:") < 0 && index(line, "rs:") < 0) {
-							if (index(line, "geosite:") >= 0) {
-								let tag = tail_after_colon(line);
-								if (tag != null)
-									geosite_arg = geosite_arg + (geosite_arg != "" ? "," : "") + tag;
-							} else {
-								if (index(line, "domain:") >= 0 || index(line, "full:") >= 0) {
-									let tag = tail_after_colon(line);
-									if (tag != null)
-										line = tag;
-								}
-								line = api.get_std_domain(line);
-								add_excluded_domain(line);
-								set_domain_dns(line, fwd_dns);
-								set_domain_ipset(line, join(",", sets));
-							}
-						}
-					}
-					if (USE_GFW_LIST == "1" && CHN_LIST == "0" && USE_GEOVIEW == "1" && geosite_arg != "") {
-						let result = foreach_geosite(geosite_arg, (line) => {
-							add_excluded_domain(line);
-							set_domain_dns(line, fwd_dns);
-							set_domain_ipset(line, join(",", sets));
-						});
-						if (result[0] == 0)
-							log(sprintf("  - 解析分流规则(%s) Geosite 完成", s.remarks));
-						else {
-							log(sprintf("  - 解析分流规则(%s) Geosite 失败！[" + result[1] + "]", s.remarks));
-							GEO_SUCCESS = false;
-						}
-					}
-					if (_node_id != "_direct" && _node_id != "_blackhole")
-						log(sprintf("  - Sing-Box/Xray分流规则(%s)：%s", s.remarks, fwd_dns ?? "默认"));
+		// 分流节点规则只补充已有列表未覆盖的域名，直连和黑洞规则也交给核心判断。
+		if (USE_SHUNT_RULES && USE_CHINADNS_NG == "0") {
+			let node = api.uci_get_c(NODE);
+			let prefix = FLAG == "default" ? "psw_" : "psw_" + FLAG + "_";
+			let sets = setflag_4 + prefix + "shunt," + setflag_6 + prefix + "shunt6";
+			let skip_cn = USE_GFW_LIST == "1" && CHN_LIST == "0";
+			if (skip_cn) {
+				for (let line in read_lines("/usr/share/passwall/rules/chnlist") ?? [])
+					if (line != "") add_excluded_domain(lc(line));
+			}
+			let geosite = [], tags = {};
+			function add_shunt_domain(line) {
+				let domain = lc(api.get_std_domain(line));
+				if (domain == "") return;
+				let suffix = domain;
+				while (suffix != null && suffix != "") {
+					if (list1[suffix] || excluded_domain[suffix]) return;
+					let dot = index(suffix, ".");
+					suffix = dot >= 0 ? substr(suffix, dot + 1) : null;
 				}
+				set_domain_dns(domain, TUN_DNS);
+				set_domain_ipset(domain, sets);
+			}
+			api.uci_foreach_c("shunt_rules", (s) => {
+				let target = node[s[".name"]];
+				if (!ltruth(target) || node.shunt_group != s.group) return;
+				for (let line in gmatch(s.domain_list ?? "", /[^\r\n]+/g)) {
+					if (index(line, "#") < 0 && index(line, "regexp:") < 0 && index(line, "ext:") < 0 && index(line, "rule-set:") < 0 && index(line, "rs:") < 0) {
+						if (index(line, "geosite:") >= 0) {
+							let tag = tail_after_colon(line);
+							if (tag != null && !tags[tag] && !(skip_cn && match(tag, /^[cC][nN][[:space:]]*$/) != null)) {
+								tags[tag] = true;
+								push(geosite, tag);
+							}
+						} else {
+							if (index(line, "domain:") >= 0 || index(line, "full:") >= 0)
+								line = tail_after_colon(line) ?? line;
+							add_shunt_domain(line);
+						}
+					}
+				}
+				if (target == "_default") target = node.default_node ?? "_direct";
+				if (target != "_direct" && target != "_blackhole")
+					log(sprintf("  - Sing-Box/Xray分流规则(%s)：%s", s.remarks, TUN_DNS ?? "默认"));
 			});
+			if (USE_GEOVIEW == "1" && length(geosite) > 0) {
+				let result = foreach_geosite(join(",", geosite), add_shunt_domain);
+				if (result[0] == 0)
+					log("  - 解析[分流节点] Geosite 完成");
+				else {
+					log("  - 解析[分流节点] Geosite 失败！[" + result[1] + "]");
+					GEO_SUCCESS = false;
+				}
+			}
 		} else if (only_global == 1 && NO_PROXY_IPV6 == "1") {
 			list1["#"] = {
 				dns: [],

@@ -738,19 +738,13 @@ capabilities = function() {
 	if (xray != '')
 		e.xray_version = app_version('xray');
 	e.singbox_tags = '';
-	if (singbox != '') {
-		let version_output = argv_output([ singbox, 'version' ]).output;
-		for (let line in split(version_output, '\n')) {
-			let m = match(line, /Tags:[[:space:]]*([^[:space:]]+)/);
-			if (m != null) {
-				e.singbox_tags = m[1];
-				break;
-			}
-		}
-	}
+	if (singbox != '' && type(api.get_singbox_tags) == 'function')
+		e.singbox_tags = api.get_singbox_tags();
 	e.xray_ge = {};
-	if (xray != '' && e.xray_version != '')
+	if (xray != '' && e.xray_version != '') {
 		e.xray_ge['26.1.13'] = cmp_ge(e.xray_version, '26.1.13');
+		e.xray_ge['26.11.9'] = cmp_ge(e.xray_version, '26.11.9');
+	}
 	e.singbox_ge = {};
 	if (singbox != '' && e.singbox_version != '') {
 		let ver = e.singbox_version;
@@ -761,6 +755,11 @@ capabilities = function() {
 		e.singbox_ge['1.15.0'] = cmp_ge(ver, '1.15.0');
 	}
 	e.lsmod = argv_output([ '/sbin/lsmod' ]).output;
+	if (type(api.get_transparent_proxy_support) == 'function') {
+		let tp = api.get_transparent_proxy_support();
+		e.has_tproxy = tp[0];
+		e.has_ipv6_tproxy = tp[1];
+	}
 	e.prefer_nft = true;
 	e.nodes = [];
 	if (type(api.get_valid_nodes) == 'function')
@@ -853,10 +852,11 @@ get_redir_log = function(req) {
 	let path = tmp_path() + '/acl/' + (id == null ? '' : id);
 	let name = 'global';
 	if (id != null && id != 'default') {
-		let global_node = api.uci_get_c('@global[0]', 'node') || 'nil';
+		let global_node = cache_get('ACL_GLOBAL_node') || api.uci_get_c('@global[0]', 'node') || 'nil';
 		let acl_node = api.uci_get_c(id, 'node') || 'nil';
+		let use_global_config = api.uci_get_c(id, 'use_global_config') == '1';
 		let global_enabled = api.uci_get_c('@global[0]', 'enabled') == '1';
-		if (acl_node == global_node && global_enabled) {
+		if ((use_global_config || acl_node == global_node) && global_enabled) {
 			path = tmp_path() + '/acl/default';
 			if (api.uci_get_c('@global[0]', 'log_node') != '1')
 				return log_alert('The access control node is the same as the global node. Please enable global logging.');
@@ -887,9 +887,10 @@ get_chinadns_log = function(req) {
 		flag = '';
 	let path = tmp_path() + '/acl/' + flag + '/chinadns_ng.log';
 	if (flag != 'default') {
-		let global_node = api.uci_get_c('@global[0]', 'node') || 'nil';
+		let global_node = cache_get('ACL_GLOBAL_node') || api.uci_get_c('@global[0]', 'node') || 'nil';
 		let acl_node = api.uci_get_c(flag, 'node') || 'nil';
-		if (acl_node == global_node && api.uci_get_c('@global[0]', 'enabled') == '1') {
+		let use_global_config = api.uci_get_c(flag, 'use_global_config') == '1';
+		if ((use_global_config || acl_node == global_node) && api.uci_get_c('@global[0]', 'enabled') == '1') {
 			path = tmp_path() + '/acl/default/chinadns_ng.log';
 			if (api.uci_get_c('@global[0]', 'log_chinadns_ng') != '1')
 				return log_alert('The access control node is the same as the global node. Please enable global logging.');
@@ -915,6 +916,54 @@ clear_log = function() {
 	write_text('/tmp/log/passwall.log', '\n');
 	return { ok: true };
 };
+
+function read_resource_sample() {
+	let entries = fs.lsdir('/proc');
+	if (entries == null)
+		return null;
+	let sample = { rss_kib: 0, process_ticks: {} };
+	let needle = app_name() + '/';
+	for (let pid in entries) {
+		if (match(pid, /^[0-9]+$/) == null)
+			continue;
+		let path = '/proc/' + pid;
+		let cmdline = fs.readfile(path + '/cmdline');
+		if (cmdline == null || index(cmdline, needle) < 0)
+			continue;
+		let st = fs.readfile(path + '/stat') ?? '';
+		let m = match(st, /^[0-9]+ \(.+\) (.+)$/);
+		if (m == null)
+			continue;
+		let fields = split(m[1], /[ \t]+/);
+		if (length(fields) < 20)
+			continue;
+		let utime = int(fields[11]);
+		let stime = int(fields[12]);
+		let starttime = fields[19];
+		if (utime == utime && stime == stime && starttime != null) {
+			sample.process_ticks[pid + ':' + starttime] = utime + stime;
+			let status = fs.readfile(path + '/status') ?? '';
+			let rss_m = match(status, /\nVmRSS:[ \t]+([0-9]+)/);
+			if (rss_m != null)
+				sample.rss_kib += int(rss_m[1]);
+		}
+	}
+	let pstat = fs.readfile('/proc/stat') ?? '';
+	let cm = match(pstat, /^cpu[ \t]+([^\n]+)/);
+	if (cm != null) {
+		let total = 0, count = 0;
+		for (let tok in split(trim_s(cm[1]), /[ \t]+/)) {
+			if (count == 8) break;
+			let v = int(tok);
+			if (v == v) {
+				total += v;
+				count++;
+			}
+		}
+		sample.cpu_ticks = total;
+	}
+	return sample;
+}
 
 index_status = function() {
 	let e = {};
@@ -966,6 +1015,7 @@ index_status = function() {
 			e.udp_status = udp_proc || (redir_up && !tcp_proc);
 		}
 	}
+	e.resource_sample = read_resource_sample();
 	return e;
 };
 
@@ -987,6 +1037,7 @@ socks_status = function(req) {
 	if (use_http == null || use_http == '')
 		use_http = 0;
 	e.use_http = 0;
+	e.http_status = false;
 	if (int(use_http) > 0) {
 		e.use_http = 1;
 		e.http_status =
@@ -1014,7 +1065,7 @@ connect_status = function(req) {
 	}
 	let curl_args = [
 		'/usr/bin/curl', '--connect-timeout', '3', '--max-time', '5',
-		'-o', '/dev/null', '-I', '-s', '-k',
+		'-o', '/dev/null', '-I', '-s', '-k', '-A', 'Mozilla/5.0',
 		'-w', '%{http_code}:%{time_pretransfer}:%{time_starttransfer}'
 	];
 	if (socks_server != '') {
@@ -1192,106 +1243,92 @@ delete_select_nodes = function(req) {
 	let ids = form_raw(req, 'ids');
 	if (ids == null)
 		ids = '';
-	let ids_t = [];
-	let parts = split_csv(ids);
-	for (let n = 0; n < length(parts); n++) {
-		let w = parts[n];
-		push(ids_t, w);
-		if ((api.uci_get_c('@global[0]', 'node') || '') == w)
-			del_c('@global[0]', 'node');
-		let socks = sections_of('socks');
-		for (let i = 0; i < length(socks); i++) {
-			let t = socks[i];
-			let name = t['.name'];
-			let auto_list = as_list(api.uci_get_c(name, 'autoswitch_backup_node'));
-			let changed = false;
-			let kept = [];
-			for (let j = 0; j < length(auto_list); j++) {
-				if (w == auto_list[j])
-					changed = true;
-				else
-					push(kept, auto_list[j]);
-			}
-			if (changed)
-				api.uci_set_c(name, 'autoswitch_backup_node', kept);
-			if (t.node == w) {
-				let new_node = null;
-				if (type(api.get_random_normal_node) == 'function')
-					new_node = api.get_random_normal_node(ids_t);
-				if (new_node)
-					api.uci_set_c(name, 'node', new_node['.name']);
-				else
-					api.uci_set_c(name, 'enabled', '0');
-			}
+	let selected = {};
+	let has_any = false;
+	for (let w in split_csv(ids)) {
+		if (w != '') {
+			selected[w] = true;
+			has_any = true;
 		}
-		let haproxy = sections_of('haproxy_config');
-		for (let i = 0; i < length(haproxy); i++) {
-			if (haproxy[i].lbss == w)
-				del_c(haproxy[i]['.name']);
-		}
-		let acls = sections_of('acl_rule');
-		for (let i = 0; i < length(acls); i++) {
-			if (acls[i].node == w)
-				del_c(acls[i]['.name'], 'node');
-		}
-		let nodes = sections_of('nodes');
-		for (let i = 0; i < length(nodes); i++) {
-			let t = nodes[i];
-			let name = t['.name'];
-			if (t.preproxy_node == w) {
-				del_c(name, 'preproxy_node');
-				del_c(name, 'chain_proxy');
-			}
-			if (t.to_node == w) {
-				del_c(name, 'to_node');
-				del_c(name, 'chain_proxy');
-			}
-			let list_name = null;
-			if (t.urltest_node)
-				list_name = 'urltest_node';
-			else if (t.balancing_node)
-				list_name = 'balancing_node';
-			if (list_name != null) {
-				let node_list = as_list(api.uci_get_c(name, list_name));
-				let changed = false;
-				let new_nodes = [];
-				for (let j = 0; j < length(node_list); j++) {
-					if (node_list[j] != w)
-						push(new_nodes, node_list[j]);
-					else
-						changed = true;
-				}
-				if (changed)
-					api.uci_set_c(name, list_name, new_nodes);
-			}
-			if (t.fallback_node == w)
-				del_c(name, 'fallback_node');
-		}
-		let subs = sections_of('subscribe_list');
-		for (let i = 0; i < length(subs); i++) {
-			let t = subs[i];
-			let name = t['.name'];
-			if (t.preproxy_node == w) {
-				del_c(name, 'preproxy_node');
-				del_c(name, 'chain_proxy');
-			}
-			if (t.to_node == w) {
-				del_c(name, 'to_node');
-				del_c(name, 'chain_proxy');
-			}
-		}
-		if ((api.uci_get_c(w, 'add_mode') || '0') == '2') {
-			let group = api.uci_get_c(w, 'group') || '';
-			if (group != '') {
-				let subs2 = sections_of('subscribe_list');
-				for (let i = 0; i < length(subs2); i++) {
-					if (subs2[i].remark == group)
-						del_c(subs2[i]['.name'], 'md5');
-				}
-			}
-		}
-		del_c(w);
 	}
+	if (!has_any)
+		return { ok: true };
+
+	function remove_selected_from_list(t, option) {
+		let values = as_list(t[option]);
+		if (length(values) == 0)
+			return;
+		let remaining = [];
+		for (let id in values) {
+			if (!selected[id])
+				push(remaining, id);
+		}
+		if (length(remaining) < length(values))
+			api.uci_set_c(t['.name'], option, remaining);
+	}
+
+	function clear_chain_proxy(t) {
+		let pre = selected[t.preproxy_node];
+		let to = selected[t.to_node];
+		if (pre) del_c(t['.name'], 'preproxy_node');
+		if (to) del_c(t['.name'], 'to_node');
+		if (pre || to) del_c(t['.name'], 'chain_proxy');
+	}
+
+	let nodes_to_delete = [];
+	let sub_groups = {};
+	for (let t in sections_of('nodes')) {
+		let id = t['.name'];
+		if (selected[id]) {
+			push(nodes_to_delete, id);
+			if (t.add_mode == '2' && t.group != null && t.group != '')
+				sub_groups[t.group] = true;
+			continue;
+		}
+		clear_chain_proxy(t);
+		remove_selected_from_list(t, 'urltest_node');
+		remove_selected_from_list(t, 'balancing_node');
+		if (selected[t.fallback_node])
+			del_c(id, 'fallback_node');
+	}
+
+	if (selected[api.uci_get_c('@global[0]', 'node')])
+		del_c('@global[0]', 'node');
+
+	let replacement = null;
+	let replacement_checked = false;
+	for (let t in sections_of('socks')) {
+		let id = t['.name'];
+		remove_selected_from_list(t, 'autoswitch_backup_node');
+		if (selected[t.node]) {
+			if (!replacement_checked) {
+				replacement_checked = true;
+				if (type(api.get_random_normal_node) == 'function') {
+					let n = api.get_random_normal_node(nodes_to_delete);
+					replacement = n ? n['.name'] : null;
+				}
+			}
+			if (replacement != null)
+				api.uci_set_c(id, 'node', replacement);
+			else
+				api.uci_set_c(id, 'enabled', '0');
+		}
+	}
+	for (let t in sections_of('haproxy_config')) {
+		if (selected[t.lbss])
+			del_c(t['.name']);
+	}
+	for (let t in sections_of('acl_rule')) {
+		if (selected[t.node])
+			del_c(t['.name'], 'node');
+	}
+	for (let t in sections_of('subscribe_list')) {
+		clear_chain_proxy(t);
+		if (sub_groups[t.remark])
+			del_c(t['.name'], 'md5');
+	}
+	for (let id in nodes_to_delete)
+		del_c(id);
 	if (form_raw(req, 'redirect') == '1')
 		save_c();
 	else

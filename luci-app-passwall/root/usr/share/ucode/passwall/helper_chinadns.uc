@@ -128,6 +128,7 @@ main = function(argv) {
 	let config_lines = [];
 	let tmp_lines = [];
 	let USE_GEOVIEW = api.uci_get_c("@global_rules[0]", "enable_geoview");
+	let USE_SHUNT_RULES = var["-USE_SHUNT_RULES"] == "1";
 	let IS_SHUNT_NODE = api.uci_get_c(NODE, "protocol") == "_shunt";
 
 	if (!api.is_finded("geoview"))
@@ -376,147 +377,112 @@ main = function(argv) {
 		}
 	}
 
-	if (IS_SHUNT_NODE && !only_global) {
-		let direct_domain = [];
-		let lookup_direct_domain = {};
-		let proxy_domain = [];
-		let lookup_proxy_domain = {};
-		let black_domain = [];
-		let lookup_black_domain = {};
-		let CACHE_FLAG_PATH = CACHE_RULES_PATH + "/" + FLAG;
-		let shunt_direct_host = CACHE_FLAG_PATH + "/shunt_direct_host";
-		let shunt_direct_host_tmp = shunt_direct_host + "_tmp";
-		let shunt_proxy_host = CACHE_FLAG_PATH + "/shunt_proxy_host";
-		let shunt_black_host = CACHE_FLAG_PATH + "/shunt_black_host";
-		let geosite_direct_arg = "";
-		let geosite_proxy_arg = "";
-		let geosite_black_arg = "";
-		let SHUNT_LIST = "";
-
-		let t = api.uci_get_c(NODE);
-		let default_node_id = t["default_node"];
-		if (default_node_id == null || default_node_id === false)
-			default_node_id = "_direct";
+	// 分流节点规则只补充防火墙未覆盖的域名。直连、黑洞和代理规则均交给核心按完整条件匹配。
+	if (IS_SHUNT_NODE && USE_SHUNT_RULES) {
+		let cache_dir = CACHE_RULES_PATH + "/" + FLAG;
+		let shunt_file = cache_dir + "/shunt_host";
+		let md5_file = cache_dir + "/md5.txt";
+		let node = api.uci_get_c(NODE);
+		let rules = [];
 		api.uci_foreach_c("shunt_rules", (s) => {
-			let _node_id = t[s[".name"]];
-			if (ltruth(_node_id) && t["shunt_group"] == s.group) {
-				if (_node_id == "_default")
-					_node_id = default_node_id;
-				let domain_list = s.domain_list;
-				if (domain_list == null || domain_list === false)
-					domain_list = "";
-				for (let line in gmatch(domain_list, /[^\r\n]+/g)) {
-					if (line != "" && index(line, "#") < 0 && index(line, "regexp:") < 0 && index(line, "ext:") < 0 && index(line, "rule-set:") < 0 && index(line, "rs:") < 0) {
-						if (index(line, "geosite:") >= 0) {
-							let tag = tail_after_colon(line);
-							if (tag != null) {
-								if (_node_id == "_direct")
-									geosite_direct_arg = geosite_direct_arg + (geosite_direct_arg != "" ? "," : "") + tag;
-								else if (_node_id == "_blackhole")
-									geosite_black_arg = geosite_black_arg + (geosite_black_arg != "" ? "," : "") + tag;
-								else
-									geosite_proxy_arg = geosite_proxy_arg + (geosite_proxy_arg != "" ? "," : "") + tag;
-							}
-						} else {
-							if (index(line, "domain:") >= 0 || index(line, "full:") >= 0)
-								line = tail_after_colon(line);
-							line = api.get_std_domain(line);
-							if (line != "" && index(line, "#") < 0) {
-								if (_node_id == "_direct")
-									insert_unique(direct_domain, line, lookup_direct_domain);
-								else if (_node_id == "_blackhole")
-									insert_unique(black_domain, line, lookup_black_domain);
-								else
-									insert_unique(proxy_domain, line, lookup_proxy_domain);
-							}
-						}
-					}
-				}
-				let node_tag = (substr(_node_id, 0, 1) == "_") ? "not-node" : "node";
-				SHUNT_LIST = SHUNT_LIST + domain_list + node_tag;
-				if (_node_id != "_direct" && _node_id != "_blackhole")
+			let target = node[s[".name"]];
+			if (ltruth(target) && node.shunt_group == s.group) {
+				push(rules, s.domain_list ?? "");
+				if (target == "_default")
+					target = node.default_node ?? "_direct";
+				if (target != "_direct" && target != "_blackhole")
 					log(sprintf("  - Sing-Box/Xray分流规则(%s)：%s", s.remarks, lua_or_str(DNS_TRUST, "默认")));
 			}
 		});
 
-		let MD5_FILE = CACHE_FLAG_PATH + "/md5.txt";
-		let cache_md5 = "";
-		let USE_CACHE = true;
-		if (api.fs.access(MD5_FILE)) {
-			let raw = api.fs.readfile(MD5_FILE);
-			if (raw != null)
-				cache_md5 = raw;
+		let domains = join("\n", rules);
+		if (GFWLIST == "1" && CHNLIST == "0") {
+			let kept = [];
+			for (let line in gmatch(domains, /[^\r\n]+/g)) {
+				if (match(line, /^[[:space:]]*geosite:[cC][nN][[:space:]]*$/) == null)
+					push(kept, line);
+			}
+			domains = join("\n", kept);
 		}
-		let new_md5 = api.md5_string(SHUNT_LIST);
-		if (cache_md5 == "" || new_md5 == "" || cache_md5 != new_md5) {
-			api.remove(CACHE_FLAG_PATH);
-			api.fs.mkdirr(CACHE_FLAG_PATH);
-			api.fs.writefile(MD5_FILE, new_md5);
-			USE_CACHE = false;
+		let inputs = ["shunt_host", USE_GEOVIEW ?? "0", domains];
+		let lists = [];
+		function exclude_list(path) {
+			if (is_file_nonzero(path)) {
+				push(lists, path);
+				push(inputs, api.md5_file(path));
+			}
 		}
-
-		if (!is_file_nonzero(shunt_direct_host_tmp) && length(direct_domain) > 0)
-			write_lines(shunt_direct_host_tmp, direct_domain);
-		if (!is_file_nonzero(shunt_proxy_host) && length(proxy_domain) > 0)
-			write_lines(shunt_proxy_host, proxy_domain);
-		if (!is_file_nonzero(shunt_black_host) && length(black_domain) > 0)
-			write_lines(shunt_black_host, black_domain);
-
-		if (!USE_CACHE && USE_GEOVIEW == "1") {
-			let ok = true;
-			function resolve(arg, dest) {
-				if (arg == "")
-					return;
-				let result = get_geosite(arg, dest);
-				if (result[0] != 0) {
-					ok = false;
+		exclude_list(file_vpslist);
+		if (USE_BLOCK_LIST == "1") exclude_list(file_block_host);
+		if (USE_DIRECT_LIST == "1") exclude_list(file_direct_host);
+		if (USE_PROXY_LIST == "1") exclude_list(file_proxy_host);
+		if (GFWLIST == "1") exclude_list(RULES_PATH + "/gfwlist");
+		if (CHNLIST != "0" || GFWLIST == "1") exclude_list(RULES_PATH + "/chnlist");
+		let shunt_geosite_flag = USE_GEOVIEW == "1" && index(domains, "geosite:") >= 0;
+		if (shunt_geosite_flag) {
+			let dir = replace(api.uci_get_c("@global_rules[0]", "v2ray_location_asset") ?? "/usr/share/v2ray/", /\/+$/, "");
+			let path = dir + "/geosite.dat";
+			let st = api.fs.stat(path);
+			push(inputs, path + ":" + (st?.mtime ?? 0) + ":" + (st?.size ?? 0));
+		}
+		let md5 = api.md5_string(join("\0", inputs));
+		if (md5 == "" || !api.fs.access(shunt_file) || (api.fs.readfile(md5_file) ?? "") != md5) {
+			api.fs.mkdirr(cache_dir);
+			fs.unlink(md5_file);
+			let excluded = {}, seen = {};
+			for (let path in lists) {
+				for (let line in read_lines(path) ?? [])
+					if (line != "") excluded[lc(line)] = true;
+			}
+			let out_fh = fs.open(shunt_file + ".tmp", "w");
+			function add_domain(line) {
+				let domain = lc(api.get_std_domain(line));
+				if (domain == "" || seen[domain]) return;
+				let suffix = domain;
+				while (suffix != null && suffix != "") {
+					if (excluded[suffix]) return;
+					let dot = index(suffix, ".");
+					suffix = dot >= 0 ? substr(suffix, dot + 1) : null;
+				}
+				seen[domain] = true;
+				if (out_fh != null) out_fh.write(domain + "\n");
+			}
+			let geosite = [], tags = {};
+			for (let line in gmatch(domains, /[^\r\n]+/g)) {
+				if (index(line, "#") < 0 && index(line, "regexp:") < 0 && index(line, "ext:") < 0 && index(line, "rule-set:") < 0 && index(line, "rs:") < 0) {
+					if (index(line, "geosite:") >= 0) {
+						let tag = tail_after_colon(line);
+						if (tag != null) insert_unique(geosite, tag, tags);
+					} else {
+						if (index(line, "domain:") >= 0 || index(line, "full:") >= 0)
+							line = tail_after_colon(line) ?? line;
+						add_domain(line);
+					}
+				}
+			}
+			let success = true;
+			if (USE_GEOVIEW == "1" && length(geosite) > 0) {
+				let geo_file = shunt_file + ".geo";
+				fs.unlink(geo_file);
+				let result = get_geosite(join(",", geosite), geo_file);
+				if (result[0] == 0) {
+					for (let line in read_lines(geo_file) ?? [])
+						add_domain(line);
+					log("  - 解析[分流节点] Geosite 完成");
+				} else {
+					success = false;
 					log("  - 解析[分流节点] Geosite 失败！[" + result[1] + "]");
 				}
+				fs.unlink(geo_file);
 			}
-			resolve(geosite_direct_arg, shunt_direct_host_tmp);
-			resolve(geosite_proxy_arg, shunt_proxy_host);
-			resolve(geosite_black_arg, shunt_black_host);
-			if (ok)
-				log("  - 解析[分流节点] Geosite 完成");
-			else
-				api.remove(MD5_FILE);
-		}
-		if (USE_CACHE && USE_GEOVIEW == "1" && (geosite_direct_arg != "" || geosite_proxy_arg != "" || geosite_black_arg != ""))
+			if (out_fh != null) out_fh.close();
+			fs.rename(shunt_file + ".tmp", shunt_file);
+			if (success && md5 != "") api.fs.writefile(md5_file, md5);
+		} else if (shunt_geosite_flag) {
 			log("  - [分流节点] Geosite 使用缓存结果，跳过重复解析");
-
-		if (is_file_nonzero(shunt_direct_host_tmp) && CHNLIST != "0" && is_file_nonzero(RULES_PATH + "/chnlist")) {
-			let chn_domain_set = {};
-			let chn_lines = read_lines(RULES_PATH + "/chnlist");
-			if (chn_lines != null) {
-				for (let line in chn_lines) {
-					if (line != "")
-						chn_domain_set[line] = true;
-				}
-			}
-			let in_lines = read_lines(shunt_direct_host_tmp);
-			let out_fh = fs.open(shunt_direct_host, "w");
-			if (in_lines != null && out_fh != null) {
-				for (let line in in_lines) {
-					line = lc(line);
-					let valid_domain = line != "" && index(line, ".") >= 0 && substr(line, 0, 1) != ".";
-					if (valid_domain && !chn_domain_set[line])
-						out_fh.write(line + "\n");
-				}
-			}
-			if (out_fh != null)
-				out_fh.close();
-			api.remove(shunt_direct_host_tmp);
-		} else if (is_file_nonzero(shunt_direct_host_tmp)) {
-			fs.rename(shunt_direct_host_tmp, shunt_direct_host);
 		}
-
-		let shunt_file = null;
-		if (is_file_nonzero(shunt_black_host))
-			shunt_file = shunt_black_host;
-		if (is_file_nonzero(shunt_direct_host))
-			shunt_file = (shunt_file != null && shunt_file !== false ? shunt_file + "," : "") + shunt_direct_host;
-		if (is_file_nonzero(shunt_proxy_host))
-			shunt_file = (shunt_file != null && shunt_file !== false ? shunt_file + "," : "") + shunt_proxy_host;
+		if (!is_file_nonzero(shunt_file))
+			shunt_file = null;
 
 		if (shunt_file != null && shunt_file !== false) {
 			let sets = [

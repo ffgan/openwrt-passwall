@@ -141,6 +141,8 @@
 	min-height: 24rem;
 	margin-top: .75rem;
 	font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+	white-space: pre;
+	overflow-x: auto;
 }
 
 ._now_use_bg {

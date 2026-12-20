@@ -18,9 +18,10 @@ const LIBEXEC = "/usr/libexec/passwall/nftables.uc";
 let env = {};
 let pending = [];
 let set_families = {};
+let dns_nftset_flags = null;
 // ucode 2026.01.16 does not hoist functions. Names used before their
 // definition have to be declared up front.
-let wan_addresses, add_icmp_rules, flush_table;
+let wan_addresses, add_icmp_rules, flush_table, update_lan_sets;
 
 function shell_join(argv) {
 	let parts = [];
@@ -194,15 +195,55 @@ function ensure_table() {
 	nft_flush(false);
 }
 
+function dns_nftsets_need_interval() {
+	if (e("ENABLED_DEFAULT_ACL") == "1" && e("DNS_SHUNT") == "chinadns-ng")
+		return true;
+	if (e("ENABLED_ACLS") != "1" || !api.is_finded("chinadns-ng"))
+		return false;
+	let global_node = api.get_cache_var("ACL_GLOBAL_node") ?? "";
+	let needed = false;
+	api.uci_foreach_c("acl_rule", (s) => {
+		if (needed) return;
+		if ("" + (s.enabled ?? "0") != "1") return;
+		if ("" + (s.dns_shunt ?? "") != "chinadns-ng") return;
+		if ("" + (s.use_global_config ?? "0") == "1") return;
+		let node = "" + (s.node ?? "");
+		if (node == "" || node == "default" || node == global_node) return;
+		let stype = api.uci_get_c(node)?.[".type"] ?? "";
+		if (stype != "nodes" && stype != "socks") return;
+		let tcp_ports = "" + (s.tcp_no_redir_ports ?? e("TCP_NO_REDIR_PORTS"));
+		let udp_ports = "" + (s.udp_no_redir_ports ?? e("UDP_NO_REDIR_PORTS"));
+		if ((tcp_ports == "1:65535" || tcp_ports == "1-65535") && (udp_ports == "1:65535" || udp_ports == "1-65535"))
+			return;
+		needed = true;
+	});
+	return needed;
+}
+
 function ensure_set(name, addr_type, timeout) {
 	set_families[name] = addr_type == "ipv6_addr";
-	if (set_exists(name))
+	if (timeout == "0") {
+		if (set_exists(name))
+			return;
+		nft("add set " + TABLE + " " + name + " { type " + addr_type + "; flags interval; auto-merge; }");
 		return;
-	let spec = "add set " + TABLE + " " + name + " { type " + addr_type + "; flags interval";
-	if (timeout != "0")
-		spec += ", timeout; timeout " + timeout + "; gc-interval 1h";
-	spec += "; auto-merge; }";
-	nft(spec);
+	}
+	if (dns_nftset_flags == null)
+		dns_nftset_flags = dns_nftsets_need_interval() ? "interval, timeout" : "timeout";
+	nft_flush(true);
+	let existing = quiet_output(["nft", "-t", "list", "set", "inet", "passwall", name]);
+	let def = "{ type " + addr_type + "; flags " + dns_nftset_flags + "; timeout " + timeout + "; gc-interval 1h; }";
+	if (existing == "") {
+		nft("add set " + TABLE + " " + name + " " + def);
+		return;
+	}
+	let has_interval = match(existing, /(^|\n)[[:space:]]*flags[[:space:]]+([^,\n]+,[[:space:]]*)*interval([[:space:],]|$)/) != null;
+	let has_automerge = match(existing, /(^|\n)[[:space:]]*auto-merge([[:space:]]|$)/) != null;
+	let want_interval = index(dns_nftset_flags, "interval") >= 0;
+	if (has_interval != want_interval || has_automerge) {
+		nft("delete set " + TABLE + " " + name);
+		nft("create set " + TABLE + " " + name + " " + def);
+	}
 }
 
 function add_elements(name, values) {
@@ -289,7 +330,7 @@ function geoview_bin() {
 	return "";
 }
 
-function geoip_addresses(codes, family) {
+function geoip_addresses(codes, family, exclude_cn) {
 	if (cfg("@global_rules[0]", "enable_geoview", "0") != "1")
 		return [];
 	let bin = geoview_bin();
@@ -299,7 +340,7 @@ function geoip_addresses(codes, family) {
 		return [];
 	let unique = {};
 	for (let code in codes)
-		if (code != "" && code != "private")
+		if (code != "" && lc(code) != "private" && (!exclude_cn || lc(code) != "cn"))
 			unique[code] = true;
 	let list = join(",", keys(unique));
 	if (list == "")
@@ -420,7 +461,7 @@ function filter_haproxy() {
 	return filter_vps_addr(addresses);
 }
 
-function populate_shunt_sets(node, set4, set6) {
+function populate_shunt_sets(node, set4, set6, exclude_cn) {
 	let group = cfg(node, "shunt_group");
 	api.uci_foreach_c("shunt_rules", (s) => {
 		if (group != "" && "" + (s.group ?? "") != group)
@@ -430,8 +471,8 @@ function populate_shunt_sets(node, set4, set6) {
 		let data = list_file_data(path);
 		add_elements(set4, data[0]);
 		add_elements(set6, data[1]);
-		add_elements(set4, geoip_addresses(data[2], 4));
-		add_elements(set6, geoip_addresses(data[2], 6));
+		add_elements(set4, geoip_addresses(data[2], 4, exclude_cn));
+		add_elements(set6, geoip_addresses(data[2], 6, exclude_cn));
 	});
 }
 
@@ -483,11 +524,16 @@ function populate_sets() {
 		add_elements("psw_block_static", geoip_addresses(data[2], 4));
 		add_elements("psw_block6_static", geoip_addresses(data[2], 6));
 	}
-	if (cfg(e("NODE"), "protocol") == "_shunt") {
-		populate_shunt_sets(e("NODE"), "psw_shunt_static", "psw_shunt6_static");
+	let use_shunt = cfg(e("NODE"), "protocol") == "_shunt";
+	let gfw_shunt_direct_cn = use_shunt && e("USE_GFW_LIST") == "1" && e("CHN_LIST") == "0" &&
+		e("TCP_PROXY_MODE") == "disable" && e("UDP_PROXY_MODE") == "disable";
+	if (gfw_shunt_direct_cn)
+		env.CHN_LIST = "direct";
+	if (use_shunt) {
+		populate_shunt_sets(e("NODE"), "psw_shunt_static", "psw_shunt6_static", gfw_shunt_direct_cn);
 	}
-	add_elements("psw_white_static", words(e("ISP_DNS")));
-	add_elements("psw_white6_static", words(e("ISP_DNS6")));
+	add_elements("psw_vps", words(e("ISP_DNS")));
+	add_elements("psw_vps6", words(e("ISP_DNS6")));
 	let vps_counts = filter_vpsip();
 	let hap_counts = filter_haproxy();
 	let wan4 = wan_addresses(4), wan6 = wan_addresses(6);
@@ -500,18 +546,9 @@ function populate_sets() {
 	for (let value in interface_addresses(6))
 		if (!wan6map[value]) add_elements("psw_local6", [value]);
 	add_elements("psw_local6", ["::1"]);
-	let lan_ifname = trim(output(["uci", "-q", "-p", "/tmp/state", "get", "network.lan.ifname"]));
-	if (lan_ifname != "") {
-		for (let line in lines(output(["ip", "-o", "address", "show", "dev", lan_ifname]))) {
-			let fields = split(line, /[[:space:]]+/);
-			if (length(fields) > 3 && fields[2] == "inet")
-				add_elements("psw_lan", [fields[3]]);
-			else if (length(fields) > 3 && fields[2] == "inet6")
-				add_elements("psw_lan6", [fields[3]]);
-		}
-	}
 	if (nft_flush(false) != 0)
 		return;
+	update_lan_sets();
 	if (vps_counts[0] + hap_counts[0] > 0)
 		log("  - 加入IPv4节点服务器IP到nftset[psw_vps]直连完成");
 	if (vps_counts[1] + hap_counts[1] > 0)
@@ -610,13 +647,13 @@ function add_default_rules(tproxy) {
 		if (tproxy)
 			nft("add rule " + TABLE + " PSW_MANGLE ip protocol tcp " + redirect(e("REDIR_PORT"), "TPROXY4") + " comment \"默认\"");
 		if (e("PROXY_IPV6") == "1")
-			nft("add rule " + TABLE + " PSW_MANGLE_V6 meta l4proto tcp " + redirect(e("REDIR_PORT"), "TPROXY") + " comment \"默认\"");
+			nft("add rule " + TABLE + " PSW_MANGLE_V6 meta l4proto tcp " + redirect(e("REDIR_PORT"), "TPROXY6") + " comment \"默认\"");
 	}
 	if (e("UDP_PROXY_MODE") != "") {
 		add_list_rules("PSW_MANGLE", "PSW_MANGLE_V6", "udp", e("UDP_REDIR_PORTS"), "counter jump PSW_RULE", "counter jump PSW_RULE", "默认");
 		nft("add rule " + TABLE + " PSW_MANGLE ip protocol udp " + redirect(e("REDIR_PORT"), "TPROXY4") + " comment \"默认\"");
 		if (e("PROXY_IPV6") == "1")
-			nft("add rule " + TABLE + " PSW_MANGLE_V6 meta l4proto udp " + redirect(e("REDIR_PORT"), "TPROXY") + " comment \"默认\"");
+			nft("add rule " + TABLE + " PSW_MANGLE_V6 meta l4proto udp " + redirect(e("REDIR_PORT"), "TPROXY6") + " comment \"默认\"");
 	}
 	nft("add rule " + TABLE + " " + tcp_chain + " ip protocol tcp counter return comment \"默认\"");
 	nft("add rule " + TABLE + " PSW_MANGLE ip protocol udp counter return comment \"默认\"");
@@ -677,6 +714,10 @@ function load_acls(tproxy) {
 		let udp_drop = "" + (s.udp_proxy_drop_ports ?? e("UDP_PROXY_DROP_PORTS"));
 		let node = api.get_cache_var("ACL_" + sid + "_node") ?? "" + (s.node ?? "");
 		let use_shunt = cfg(node, "protocol") == "_shunt" ? "1" : "0";
+		let acl_shunt_direct_cn = use_shunt == "1" && use_gfw == "1" && chn_mode == "0" &&
+			tcp_mode == "disable" && udp_mode == "disable";
+		if (acl_shunt_direct_cn)
+			chn_mode = "direct";
 		let use_fakedns = api.get_cache_var("ACL_" + sid + "_fakedns") ?? "0";
 		let black4 = global_cfg ? "psw_black" : "psw_" + sid + "_black";
 		let black6 = global_cfg ? "psw_black6" : "psw_" + sid + "_black6";
@@ -698,7 +739,7 @@ function load_acls(tproxy) {
 				ensure_set(shunt4 + "_static", "ipv4_addr", "0");
 				ensure_set(shunt6, "ipv6_addr", "2d");
 				ensure_set(shunt6 + "_static", "ipv6_addr", "0");
-				populate_shunt_sets(node, shunt4 + "_static", shunt6 + "_static");
+				populate_shunt_sets(node, shunt4 + "_static", shunt6 + "_static", acl_shunt_direct_cn);
 			}
 			nft_flush(false);
 		}
@@ -771,7 +812,7 @@ function load_acls(tproxy) {
 				if (tproxy)
 					nft("add rule " + TABLE + " PSW_MANGLE ip protocol tcp " + src + " " + redirect(redir, "TPROXY4") + " comment " + quote_comment(remarks));
 				if (e("PROXY_IPV6") == "1" && !ipv4_only)
-					nft("add rule " + TABLE + " PSW_MANGLE_V6 meta l4proto tcp " + src + " " + redirect(redir, "TPROXY") + " comment " + quote_comment(remarks));
+					nft("add rule " + TABLE + " PSW_MANGLE_V6 meta l4proto tcp " + src + " " + redirect(redir, "TPROXY6") + " comment " + quote_comment(remarks));
 			}
 			nft("add rule " + TABLE + " " + (tproxy ? "PSW_MANGLE" : "PSW_NAT") + " ip protocol tcp " + src + " counter return comment " + quote_comment(remarks));
 			if (udp_mode != "") {
@@ -779,7 +820,7 @@ function load_acls(tproxy) {
 				add_list_rules("PSW_MANGLE", "PSW_MANGLE_V6", "udp", udp_ports, "counter jump PSW_RULE", "counter jump PSW_RULE", remarks, src, options);
 				nft("add rule " + TABLE + " PSW_MANGLE ip protocol udp " + src + " " + redirect(redir, "TPROXY4") + " comment " + quote_comment(remarks));
 				if (e("PROXY_IPV6") == "1" && !ipv4_only)
-					nft("add rule " + TABLE + " PSW_MANGLE_V6 meta l4proto udp " + src + " " + redirect(redir, "TPROXY") + " comment " + quote_comment(remarks));
+					nft("add rule " + TABLE + " PSW_MANGLE_V6 meta l4proto udp " + src + " " + redirect(redir, "TPROXY6") + " comment " + quote_comment(remarks));
 			}
 			nft("add rule " + TABLE + " PSW_MANGLE ip protocol udp " + src + " counter return comment " + quote_comment(remarks));
 		}
@@ -1019,19 +1060,31 @@ function set_sysctl() {
 	try { previous = json(read(RPF_BACKUP)); } catch (err) {}
 	if (type(previous) != 'object') previous = {};
 	for (let name in fs.lsdir("/proc/sys/net/ipv4/conf") ?? []) {
-		let path = '/proc/sys/net/ipv4/conf/' + name + '/rp_filter';
-		if (previous[name] == null) previous[name] = trim(read(path));
+		let rpf = '/proc/sys/net/ipv4/conf/' + name + '/rp_filter';
+		if (previous[name] == null) previous[name] = trim(read(rpf));
+		let svm_key = name + ':src_valid_mark';
+		let svm = '/proc/sys/net/ipv4/conf/' + name + '/src_valid_mark';
+		if (previous[svm_key] == null && exists(svm)) previous[svm_key] = trim(read(svm));
 	}
 	if (!write(RPF_BACKUP, sprintf('%J', previous))) die('Cannot save rp_filter state');
-	for (let name in previous) write('/proc/sys/net/ipv4/conf/' + name + '/rp_filter', '0\n');
+	for (let key in previous) {
+		let svm_pos = index(key, ':src_valid_mark');
+		if (svm_pos >= 0)
+			write('/proc/sys/net/ipv4/conf/' + substr(key, 0, svm_pos) + '/src_valid_mark', '0\n');
+		else
+			write('/proc/sys/net/ipv4/conf/' + key + '/rp_filter', '0\n');
+	}
 }
 
 function restore_sysctl() {
 	let previous;
 	try { previous = json(read(RPF_BACKUP)); } catch (err) { return; }
 	if (type(previous) != 'object') return;
-	for (let name, value in previous) {
-		let path = '/proc/sys/net/ipv4/conf/' + name + '/rp_filter';
+	for (let key, value in previous) {
+		let svm_pos = index(key, ':src_valid_mark');
+		let path = svm_pos >= 0
+			? '/proc/sys/net/ipv4/conf/' + substr(key, 0, svm_pos) + '/src_valid_mark'
+			: '/proc/sys/net/ipv4/conf/' + key + '/rp_filter';
 		if (trim(read(path)) == '0' && match(value, /^[012]$/) != null) write(path, value + '\n');
 	}
 	fs.unlink(RPF_BACKUP);
@@ -1060,6 +1113,68 @@ function delete_routes() {
 
 wan_addresses = function(family) {
 	return get_wan_ips(family == 6 ? "ip6" : "ip4");
+};
+
+function get_lan_devices() {
+	let networks = [];
+	let seen_net = {};
+	let found_zone = false;
+	api.uci_foreach("firewall", "zone", (z) => {
+		if ("" + (z.name ?? "") != "lan")
+			return;
+		found_zone = true;
+		let nets = z.network ?? [];
+		if (type(nets) != "array")
+			nets = words("" + nets);
+		for (let net in nets) {
+			if (net != "" && !seen_net[net]) {
+				seen_net[net] = true;
+				push(networks, net);
+			}
+		}
+	});
+	if (!found_zone)
+		push(networks, "lan");
+	let devices = [];
+	let seen_dev = {};
+	for (let net in networks) {
+		let dev = interface_device(net);
+		if (dev != "" && exists("/sys/class/net/" + dev) && !seen_dev[dev]) {
+			seen_dev[dev] = true;
+			push(devices, dev);
+		}
+	}
+	return devices;
+}
+
+update_lan_sets = function() {
+	if (cfg("@global_forwarding[0]", "lan_ip_direct", "1") != "1")
+		return 0;
+	if (!table_exists())
+		return 0;
+	let lock = fs.open("/var/lock/passwall_update_lan_sets.lock", "w");
+	if (lock != null && !lock.lock("x"))
+		return 1;
+	let devices = get_lan_devices();
+	let ip4 = [], ip6 = [];
+	for (let dev in devices) {
+		for (let line in lines(output(["ip", "-o", "-4", "addr", "show", "dev", dev]))) {
+			let fields = split(line, /[[:space:]]+/);
+			if (length(fields) > 3 && fields[3] != "")
+				push(ip4, fields[3]);
+		}
+		for (let line in lines(output(["ip", "-o", "-6", "addr", "show", "dev", dev]))) {
+			let fields = split(line, /[[:space:]]+/);
+			if (length(fields) > 3 && fields[3] != "")
+				push(ip6, fields[3]);
+		}
+	}
+	add_elements("psw_lan", ip4);
+	add_elements("psw_lan6", ip6);
+	let rc = nft_flush(false);
+	if (lock != null)
+		lock.close();
+	return rc;
 };
 
 function update_wan_sets(do_log) {
@@ -1231,6 +1346,7 @@ function fw4_reload() {
 	let snapshot = TMP + "/PSW_RULE.nft";
 	if (!rules_loaded() && exists(snapshot))
 		run(["nft", "-f", snapshot], true);
+	update_lan_sets();
 	update_wan_sets();
 	return 0;
 }
@@ -1295,7 +1411,7 @@ function stop() {
 		api.uci_save_c(true);
 		flush_nftset();
 		for (let name in fs.lsdir("/tmp/etc/passwall_tmp") ?? [])
-			if (match(name, /^(singbox|dnsmasq)/) != null || name == "geo_output" || name == "user_rules")
+			if (match(name, /^(singbox|dnsmasq)/) != null || name == "geo_output" || name == "geodata" || name == "user_rules")
 				run(["rm", "-rf", "/tmp/etc/passwall_tmp/" + name], true);
 	}
 	flush_include();
@@ -1315,6 +1431,8 @@ function main(argv) {
 		rc = stop();
 	else if (action == "update_wan_sets")
 		rc = update_wan_sets(argv[1]);
+	else if (action == "update_lan_sets")
+		rc = update_lan_sets();
 	else if (action == "filter_direct_node_list")
 		rc = filter_direct_node_list();
 	else if (action == "mwan3_start")

@@ -24,12 +24,20 @@ export function restart(interface) {
 };
 
 export function iface(action, device, interface) {
-	if ((action != 'ifup' && action != 'ifupdate') || !device || !active())
+	if (action != 'ifup' && action != 'ifupdate')
+		return 0;
+	if (utils.get_cache_var('ENABLED_DEFAULT_ACL') != '1' && utils.get_cache_var('ENABLED_ACLS') != '1')
+		return 0;
+	let use_tables = utils.get_cache_var('USE_TABLES');
+	// LAN address and upstream PD updates can arrive on non-default interfaces.
+	if (use_tables == 'nftables')
+		utils.run(['/usr/libexec/passwall/nftables.uc', 'update_lan_sets'], true);
+	if (!device || !active())
 		return 0;
 	if (default_device('ip4') != device && default_device('ip6') != device)
 		return 0;
 	if (action == 'ifupdate') {
-		if (utils.get_cache_var('USE_TABLES') != 'nftables')
+		if (use_tables != 'nftables')
 			return 0;
 		return utils.run(['/usr/libexec/passwall/nftables.uc', 'update_wan_sets'], true);
 	}

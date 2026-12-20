@@ -49,7 +49,7 @@ export let sing_box = {
 	name: "Sing-Box",
 	repo: "SagerNet/sing-box",
 	get_url: gh_release_url,
-	cmd_version: "version | awk '{print $3}' | sed -n 1P",
+	cmd_version: "version",
 	zipped: true,
 	zipped_suffix: "tar.gz",
 	default_path: "/usr/bin/sing-box",

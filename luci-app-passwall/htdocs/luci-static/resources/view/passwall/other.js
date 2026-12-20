@@ -204,6 +204,10 @@ return view.extend({
 		o.depends('ipv6_tproxy', '1');
 		o.default = '0';
 
+		o = flag(s, 'lan_ip_direct', _('LAN IP Auto Direct'),
+			_('Automatically bypass proxy for LAN interface IPv4/IPv6 subnets.'));
+		o.default = '1';
+
 		if (present(caps.xray)) {
 			var sx = m.section(form.NamedSection, ensureSection('global_xray'), 'global_xray', 'Xray ' + _('Settings'));
 			pw.addXrayMerge(sx, 'client');

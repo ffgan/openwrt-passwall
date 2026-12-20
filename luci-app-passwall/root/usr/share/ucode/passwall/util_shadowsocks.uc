@@ -178,6 +178,7 @@ main = function(argv) {
 		let pidfile = replace(plugin_sh, /\.sh$/, ".pid");
 		let body = "#!/bin/sh\n"
 			+ "export PATH=/usr/sbin:/usr/bin:/sbin:/bin:/root/bin:\$PATH\n"
+			+ (plugin_bin == "shadow-tls" ? "export MONOIO_FORCE_LEGACY_DRIVER=1\n" : "")
 			+ api.shellquote(plugin_bin) + " \"\$@\" &\n"
 			+ "echo \$! > " + api.shellquote(pidfile) + "\n"
 			+ "wait\n";

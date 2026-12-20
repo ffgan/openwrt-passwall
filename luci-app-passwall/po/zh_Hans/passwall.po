@@ -2003,3 +2003,39 @@ msgstr "WARP 设备私钥"
 
 msgid "WARP Endpoint Public Key"
 msgstr "WARP 服务端公钥"
+
+msgid "Resource Usage"
+msgstr "资源占用"
+
+msgid "LAN IP Auto Direct"
+msgstr "局域网 IP 自动直连"
+
+msgid "Automatically bypass proxy for LAN interface IPv4/IPv6 subnets."
+msgstr "自动为局域网接口的 IPv4/IPv6 网段绕过代理。"
+
+msgid "Max RTT (s)"
+msgstr "最大 RTT（秒）"
+
+msgid "Maximum acceptable RTT in seconds for leastLoad health probing."
+msgstr "leastLoad 健康探测可接受的最大 RTT（秒）。"
+
+msgid "MASQUE XMUX Max Connections"
+msgstr "MASQUE XMUX 最大连接数"
+
+msgid "XUDP UDP/443 Policy"
+msgstr "XUDP UDP/443 策略"
+
+msgid "Reject"
+msgstr "拒绝"
+
+msgid "Allow"
+msgstr "允许"
+
+msgid "Skip"
+msgstr "跳过"
+
+msgid "Use a GitHub proxy URL when downloading rules from GitHub."
+msgstr "从 GitHub 下载规则时使用 GitHub 代理地址。"
+
+msgid "When using a shunt node, traffic matched by firewall lists is handled first; only unmatched or shunt-specific traffic enters the core for rule matching."
+msgstr "使用分流节点时，优先由防火墙列表处理流量，仅未命中或分流规则指定的流量进入核心匹配。"

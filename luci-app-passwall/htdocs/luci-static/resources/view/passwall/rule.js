@@ -115,6 +115,14 @@ return view.extend({
 		s.addremove = false;
 
 		var o;
+		o = s.option(form.Value, 'gh_proxy_url', _('GitHub Proxy'), _('Use a GitHub proxy URL when downloading rules from GitHub.'));
+		o.default = '';
+		o.value('', _('Close(Not use)'));
+		o.value('https://gh-proxy.org/', 'gh-proxy.org');
+		o.value('https://ghproxy.cc/', 'ghproxy.cc');
+		o.value('https://mirror.ghproxy.com/', 'ghproxy.com');
+		o.value('https://ghfast.top/', 'ghfast.top');
+
 		var urlOptions = {};
 		o = s.option(form.DynamicList, 'gfwlist_url', _('GFW domains(gfwlist) Update URL'));
 		urlOptions.gfwlist_url = o;

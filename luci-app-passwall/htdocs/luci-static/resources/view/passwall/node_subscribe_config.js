@@ -314,6 +314,7 @@ return view.extend({
 			o = s.option(form.Value, 'hysteria_down_mbps', 'Hy/Hy2 ' + _('Max download Mbps'));
 			o.datatype = 'uinteger';
 		}
+		addCoreOption(s, 'other_type', _('%s Node Use Type').replace('%s', 'WireGuard / SOCKS / HTTP / MASQUE'), types.vmess);
 
 		o = s.option(form.Flag, 'boot_update', _('Update Once on Boot'), _('Updates the subscription the first time PassWall runs automatically after each system boot.'));
 		o.enabled = '1';

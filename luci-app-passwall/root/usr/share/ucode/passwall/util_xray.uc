@@ -249,19 +249,17 @@ mb_window = function(raw) {
 tolerance_ratio = function(raw) {
 	let t = to_number(raw);
 	if (t == null)
-		t = 0;
+		t = 10;
 	if (t < 1)
-		return null;
+		t = 1;
 	if (t > 100)
 		t = 100;
 	return t / 100.0;
 };
 
 expected_count = function(raw) {
-	if (!truthy(raw))
-		return 2;
 	let n = to_number(raw);
-	return n != null ? n : 2;
+	return (n != null && n >= 2) ? n : 2;
 };
 
 probe_every = function(raw) {
@@ -289,7 +287,10 @@ kcp_settings = function(node) {
 };
 
 mkcp_udp = function(node) {
-	let udp = [];
+	let s = { type: "mkcp-legacy" };
+	if (nonempty(node.mkcp_seed))
+		s.settings = { value: node.mkcp_seed };
+	let udp = [s];
 	if (truthy(node.mkcp_guise) && node.mkcp_guise !== "none") {
 		let g = { type: "mkcp-legacy" };
 		g.settings = { header: MKCP_HEADER[node.mkcp_guise] };
@@ -297,10 +298,6 @@ mkcp_udp = function(node) {
 			g.settings.value = node.mkcp_domain;
 		push(udp, g);
 	}
-	let s = { type: "mkcp-legacy" };
-	if (nonempty(node.mkcp_seed))
-		s.settings = { value: node.mkcp_seed };
-	push(udp, s);
 	return udp;
 };
 
@@ -343,19 +340,19 @@ client_quic = function(node) {
 		up = 0;
 	if (down == null)
 		down = 0;
+	let stream_win = mb_window(node.hysteria2_stream_recv_win);
+	let conn_win = mb_window(node.hysteria2_conn_recv_win);
 	return {
 		congestion: (up <= 0 && down <= 0) ? "bbr" : "brutal",
 		brutalUp: up > 0 ? (up + "mbps") : null,
 		brutalDown: down > 0 ? (down + "mbps") : null,
-		udpHop: truthy(node.hysteria2_hop) ? {
-			ports: replace(node.hysteria2_hop, ":", "-"),
-			interval: hop_interval(node.hysteria2_hop_interval)
-		} : null,
 		maxIdleTimeout: hysteria_idle(node.hysteria2_idle_timeout),
 		keepAlivePeriod: hysteria_keepalive(node.hysteria2_keep_alive_period),
 		disablePathMTUDiscovery: node.hysteria2_disable_mtu_discovery == "1",
-		initStreamReceiveWindow: mb_window(node.hysteria2_stream_recv_win),
-		initConnectionReceiveWindow: mb_window(node.hysteria2_conn_recv_win)
+		initStreamReceiveWindow: stream_win,
+		maxStreamReceiveWindow: stream_win,
+		initConnectionReceiveWindow: conn_win,
+		maxConnectionReceiveWindow: conn_win
 	};
 };
 
@@ -383,7 +380,18 @@ client_finalmask = function(node, fragment, noise) {
 	else if (TP == "hysteria") {
 		let udp = [];
 		hysteria_obfs(node, udp);
-		hysteria_realm(node, udp);
+		if (truthy(node.hysteria2_realms)) {
+			hysteria_realm(node, udp);
+		} else if (nonempty(node.hysteria2_hop)) {
+			push(udp, {
+				type: "udphop",
+				settings: {
+					mode: "intervallocal,intervalremote",
+					remotePorts: replace(node.hysteria2_hop, ":", "-"),
+					interval: hop_interval(node.hysteria2_hop_interval)
+				}
+			});
+		}
 		finalmask.udp = udp;
 		finalmask.quicParams = client_quic(node);
 	}
@@ -437,6 +445,15 @@ xhttp_extra = function(node) {
 		}
 		if (is_table(parsed))
 			extra = truthy(parsed.extra) ? parsed.extra : parsed;
+	}
+	if (type(extra.downloadSettings) == "object" && extra.downloadSettings != null) {
+		let sockopt = type(extra.downloadSettings.sockopt) == "object" && extra.downloadSettings.sockopt != null
+			? extra.downloadSettings.sockopt : {};
+		if (!truthy(sockopt.domainStrategy))
+			sockopt.domainStrategy = nonempty(node.domain_strategy) ? node.domain_strategy : "UseIP";
+		if (!truthy(sockopt.mark))
+			sockopt.mark = 255;
+		extra.downloadSettings.sockopt = sockopt;
 	}
 	if (truthy(node.user_agent)) {
 		if (!truthy(extra.headers))
@@ -608,10 +625,27 @@ client_stream_settings = function(node, dialer_proxy_tag, fragment, noise) {
 				type: node.tcp_guise,
 				request: node.tcp_guise == "http" ? {
 					path: truthy(node.tcp_guise_http_path) ? http_paths(node.tcp_guise_http_path) : ["/"],
-					headers: (truthy(node.tcp_guise_http_host) || truthy(node.user_agent)) ? {
-						Host: node.tcp_guise_http_host,
-						"User-Agent": truthy(node.user_agent) ? [node.user_agent] : null
-					} : null
+					headers: (function() {
+						let host = node.tcp_guise_http_host;
+						if (type(host) == "array") {
+							let hosts = [];
+							for (let value in host) {
+								value = api.trim(value ?? "");
+								if (value != "")
+									push(hosts, value);
+							}
+							host = length(hosts) > 0 ? hosts : null;
+						} else if (host == "") {
+							host = null;
+						}
+						let ua = nonempty(node.user_agent) ? node.user_agent : null;
+						if (!truthy(host) && !truthy(ua))
+							return null;
+						return {
+							Host: truthy(host) ? host : ["www.baidu.com", "www.bing.com"],
+							"User-Agent": truthy(ua) ? [ua] : null
+						};
+					})()
 				} : null
 			}
 		} : null,
@@ -651,6 +685,9 @@ client_stream_settings = function(node, dialer_proxy_tag, fragment, noise) {
 		} : null,
 		masqueSettings: node.protocol == "masque" ? {
 			path: nonempty(node.masque_path) ? node.masque_path : null,
+			xmux: (to_number(node.masque_xmux_connections) ?? 0) > 0 ? {
+				maxConnections: to_number(node.masque_xmux_connections)
+			} : null,
 			warp: node.masque_warp == "1" ? {
 				privateKey: nl_to_real(lua_or(node.masque_warp_private_key, "")),
 				publicKey: nl_to_real(lua_or(node.masque_warp_public_key, "")),
@@ -677,7 +714,15 @@ apply_alpn = function(node, streamSettings) {
 };
 
 register_domain_resolver = function(node) {
-	if (!(api.datatypes.hostname(node.address) && truthy(node.domain_resolver) && (truthy(node.domain_resolver_dns) || truthy(node.domain_resolver_dns_https))))
+	let node_domains = [];
+	for (let raw in [node.address, node.transport == "xhttp" ? node.download_address : null]) {
+		if (!nonempty(raw))
+			continue;
+		let addr = lc(raw);
+		if (api.datatypes.hostname(addr))
+			push(node_domains, addr);
+	}
+	if (!(length(node_domains) > 0 && truthy(node.domain_resolver) && (truthy(node.domain_resolver_dns) || truthy(node.domain_resolver_dns_https))))
 		return;
 	let dns_proto = node.domain_resolver;
 	let config_address = null;
@@ -713,17 +758,19 @@ register_domain_resolver = function(node) {
 			domains: []
 		};
 	}
-	let exists = false;
-	let domain = "full:" + node.address;
-	for (let d in GLOBAL.DNS_SERVER[dns_key].domains) {
-		if (d == domain) {
-			exists = true;
-			break;
+	for (let address in node_domains) {
+		let exists = false;
+		let domain = "full:" + address;
+		for (let d in GLOBAL.DNS_SERVER[dns_key].domains) {
+			if (d == domain) {
+				exists = true;
+				break;
+			}
 		}
+		if (!exists)
+			push(GLOBAL.DNS_SERVER[dns_key].domains, domain);
+		GLOBAL.VPS_EXCLUDE[address] = true;
 	}
-	if (!exists)
-		push(GLOBAL.DNS_SERVER[dns_key].domains, domain);
-	GLOBAL.VPS_EXCLUDE[node.address] = true;
 };
 
 decode_wireguard_reserved = function(node) {
@@ -846,14 +893,26 @@ gen_outbound = function(flag, node, tag, proxy_table) {
 
 		node.address = lc(lua_or(node.address, ""));
 
+		let xray_ver = api.get_app_version("xray");
+		let use_multiplex = xray_ver != "" && api.compare_versions(xray_ver, ">", "26.11.9");
+		let xudp_policy = nonempty(node.xudp_proxy_udp443) ? node.xudp_proxy_udp443 : null;
+		let mux_conns = tonumber_or(node.mux_concurrency, 0);
+		let xudp_conns = tonumber_or(node.xudp_concurrency, 8);
+		let multiplex_obj = (node.mux == "1" && (node.protocol == "vless" || node.protocol == "vmess") && use_multiplex && node.transport != "xdrive") ? {
+			xudpProxyUDP443: xudp_policy,
+			maxInnerConns: mux_conns > 0 ? mux_conns : 0,
+			xudpMaxInnerConns: xudp_conns > 0 ? xudp_conns : 0
+		} : null;
+
 		result = {
 			_id: node_id,
 			_flag: flag,
 			_flag_proxy_tag: proxy_tag,
 			tag: tag,
 			protocol: node.protocol,
-			mux: node.protocol != "masque" ? {
+			mux: (node.protocol != "masque" && (!use_multiplex || node.transport == "xdrive")) ? {
 				enabled: node.transport == "xdrive" || node.mux == "1",
+				xudpProxyUDP443: node.mux == "1" ? xudp_policy : null,
 				concurrency: node.transport == "xdrive" ? tonumber_or(node.mux_concurrency, 4) : (node.mux == "1" ? tonumber_or(node.mux_concurrency, -1) : null),
 				xudpConcurrency: node.transport == "xdrive" || node.mux == "1" ? tonumber_or(node.xudp_concurrency, 8) : null
 			} : null,
@@ -871,7 +930,8 @@ gen_outbound = function(flag, node, tag, proxy_table) {
 						security: node.protocol == "vmess" ? node.security : null,
 						level: 0
 					}]
-				}]
+				}],
+				multiplex: multiplex_obj
 			} : {
 				address: node.protocol == "wireguard" ? lua_or(node.wireguard_local_address, node.address) : node.address,
 				port: to_number(node.port),
@@ -882,7 +942,7 @@ gen_outbound = function(flag, node, tag, proxy_table) {
 				secretKey: node.protocol == "wireguard" ? node.wireguard_secret_key : null,
 				peers: node.protocol == "wireguard" ? [{
 					publicKey: node.wireguard_public_key,
-					endpoint: node.address + ":" + node.port,
+					endpoint: (api.is_ipv6(node.address) ? ("[" + node.address + "]") : node.address) + ":" + node.port,
 					preSharedKey: node.wireguard_preSharedKey,
 					keepAlive: truthy(node.wireguard_keepAlive) ? to_number(node.wireguard_keepAlive) : null
 				}] : null,
@@ -1039,11 +1099,16 @@ build_config_server = function(node) {
 
 	let users = server_users(node);
 
-	if (node.protocol == "vmess" || node.protocol == "vless") {
+	if (node.protocol == "vless") {
+		settings = {
+			users: users,
+			decryption: nonempty(node.decryption) ? node.decryption : "none"
+		};
+	}
+	else if (node.protocol == "vmess") {
 		if (users) {
 			settings = {
-				users: users,
-				decryption: node.protocol == "vless" ? (nonempty(node.decryption) ? node.decryption : "none") : null
+				users: users
 			};
 		}
 	}
@@ -1246,13 +1311,15 @@ gen_config_server = function(node, no_run) {
 	return result;
 };
 
-collect_rule_items = function(text) {
+collect_rule_items = function(text, rule_name) {
 	let sink = [];
 	for (let w in split_matches(text, /[^\r\n]+/g)) {
 		w = api.trim(w);
 		if (w == "" || (type(w) == "string" && index(w, "#") == 0))
 			continue;
-		if (has_prefix(w, "rule-set:") || has_prefix(w, "rs:") || has_prefix(w, "ext:"))
+		if (has_prefix(w, "rule-set:") || has_prefix(w, "rs:"))
+			continue;
+		if (has_prefix(w, "ext:") && !(rule_name == "GFW_Mode_List" && w == "ext:gfwlist.dat:all"))
 			continue;
 		push(sink, w);
 	}
@@ -1479,27 +1546,29 @@ gen_config = function(vars) {
 			}
 
 			let valid_nodes = [];
+			let valid_node_tags = {};
 			let listed_nodes = lua_or(blc_nodes, []);
 			if (type(listed_nodes) != "array")
 				listed_nodes = [];
 			for (let i = 0; i < length(listed_nodes); i++) {
 				let blc_node_id = listed_nodes[i];
 				let blc_node_tag = "blc-" + blc_node_id;
-				let is_new_blc_node = true;
+				let outboundTag = null;
 				for (let outbound in outbounds) {
 					if (has_prefix(outbound.tag, blc_node_tag)) {
-						is_new_blc_node = false;
-						push(valid_nodes, outbound.tag);
+						outboundTag = outbound.tag;
 						break;
 					}
 				}
-				if (is_new_blc_node) {
-					let outboundTag = gen_outbound_get_tag(flag, blc_node_id, blc_node_tag, {
+				if (!outboundTag) {
+					outboundTag = gen_outbound_get_tag(flag, blc_node_id, blc_node_tag, {
 						fragment: xray_settings.fragment == "1" ? true : null,
 						noise: xray_settings.noise == "1" ? true : null
 					});
-					if (outboundTag)
-						push(valid_nodes, outboundTag);
+				}
+				if (outboundTag && !valid_node_tags[outboundTag]) {
+					valid_node_tags[outboundTag] = true;
+					push(valid_nodes, outboundTag);
 				}
 				if (_node.fallback_node == blc_node_id)
 					_node.fallback_node = null;
@@ -1537,11 +1606,14 @@ gen_config = function(vars) {
 				}
 			}
 			if (_node.balancingStrategy == "leastLoad") {
+				let max_rtt = to_number(_node.maxRTT);
+				if (max_rtt == null || max_rtt < 1)
+					max_rtt = 1;
 				strategy = {
 					type: _node.balancingStrategy,
 					settings: {
 						expected: expected_count(_node.expected),
-						maxRTT: "1s",
+						maxRTT: max_rtt + "s",
 						tolerance: tolerance_ratio(_node.tolerance)
 					}
 				};
@@ -1817,8 +1889,23 @@ gen_config = function(vars) {
 				let bin = api.finded_com("geoview");
 				if (truthy(bin)) {
 					let geo_file = geosite_dat_path();
-					if (api.sys.call(api.shellquote(bin) + " -type geosite -input " + api.shellquote(geo_file) + " | grep -q '^GFW$'") == 0)
-						domain_list = domain_list == "" ? "geosite:gfw" : domain_list + "\ngeosite:gfw";
+					let gfw_rule = null;
+					if (api.sys.call(api.shellquote(bin) + " -type geosite -input " + api.shellquote(geo_file) + " 2>/dev/null | grep -q '^GFW$'") == 0) {
+						gfw_rule = "geosite:gfw";
+					} else if (api.compare_versions(api.get_app_version("geoview"), ">=", "0.2.8")) {
+						let output = api.CACHE_PATH + "/geodata/gfwlist.dat";
+						if (!api.fs.access(output)) {
+							api.fs.mkdirr(api.CACHE_PATH + "/geodata");
+							let cmd = sprintf("%s -type geosite -action convert -input /usr/share/passwall/rules/gfwlist -list '*' -output %s -format geosite",
+								api.shellquote(bin), api.shellquote(output));
+							if (api.exec_call(cmd)[0] != 0)
+								api.fs.unlink(output);
+						}
+						if (api.fs.access(output))
+							gfw_rule = "ext:gfwlist.dat:all";
+					}
+					if (gfw_rule != null)
+						domain_list = domain_list == "" ? gfw_rule : domain_list + "\n" + gfw_rule;
 				}
 				if (domain_list != "" || ip_list != "") {
 					node["GFW_Mode_List"] = "_default";
@@ -1864,7 +1951,7 @@ gen_config = function(vars) {
 							domain: [],
 							fakedns: null
 						};
-						domains = collect_rule_items(e.domain_list);
+						domains = collect_rule_items(e.domain_list, e[".name"]);
 						for (let w in domains)
 							push(domain_table.domain, w);
 						if (inner_fakedns == "1" && node[e[".name"] + "_fakedns"] == "1" && length(domains) > 0)
@@ -2327,7 +2414,7 @@ gen_config = function(vars) {
 	if (inbounds || outbounds) {
 		let config = {
 			env: {
-				XRAY_LOCATION_ASSET: lua_or(api.uci_get_c("@global_rules[0]", "v2ray_location_asset"), "/usr/share/v2ray/")
+				XRAY_LOCATION_ASSET: api.CACHE_PATH + "/geodata"
 			},
 			log: {
 				loglevel: get_log_level(loglevel)

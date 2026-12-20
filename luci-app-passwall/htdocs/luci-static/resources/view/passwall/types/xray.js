@@ -505,6 +505,13 @@ return baseclass.extend({
 			o.placeholder = '2';
 			o.description = _('The load balancer selects the optimal number of nodes, and traffic is randomly distributed among them.');
 
+			o = section.option(form.Value, 'maxRTT', _('Max RTT (s)'));
+			o.depends({ balancingStrategy: 'leastLoad' });
+			o.datatype = 'uinteger';
+			o.default = '1';
+			o.placeholder = '1';
+			o.description = _('Maximum acceptable RTT in seconds for leastLoad health probing.');
+
 			o = section.option(form.Value, 'tolerance', _('Failure Tolerance (%)'));
 			o.depends({ balancingStrategy: 'leastLoad' });
 			o.datatype = 'uinteger';
@@ -562,6 +569,11 @@ return baseclass.extend({
 			o.depends({ protocol: 'masque', masque_warp: '1' });
 
 			o = section.option(form.Value, 'masque_path', _('MASQUE Path'));
+			o.depends({ protocol: 'masque' });
+
+			o = section.option(form.Value, 'masque_xmux_connections', _('MASQUE XMUX Max Connections'));
+			o.datatype = 'uinteger';
+			o.placeholder = '0';
 			o.depends({ protocol: 'masque' });
 
 			o = section.option(form.TextValue, 'masque_headers', _('Custom HTTP Headers'));
@@ -1003,6 +1015,14 @@ return baseclass.extend({
 
 			o = section.option(form.Value, 'xudp_concurrency', _('XUDP Mux concurrency'));
 			o.default = '8';
+			o.depends({ mux: true });
+
+			o = section.option(form.ListValue, 'xudp_proxy_udp443', _('XUDP UDP/443 Policy'));
+			o.default = '';
+			o.value('', _('Default'));
+			o.value('reject', _('Reject'));
+			o.value('allow', _('Allow'));
+			o.value('skip', _('Skip'));
 			o.depends({ mux: true });
 
 			o = section.option(form.Flag, 'use_finalmask', 'FinalMask');

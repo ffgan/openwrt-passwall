@@ -10,7 +10,7 @@ import { md5 } from 'digest';
 import * as com from 'passwall.com';
 import { df_available_kb, du_kb, proc_net_ports } from 'passwall.text';
 import { parse_runtime, render_runtime } from 'passwall.state';
-let uci_show, occupied_ports, rm_tree, cache_file, cache_load, cache_save, cache_map, proc_self, proc_text, proc_lines, proc_running, which_bin, split_ws, read_argv, keyed_lines, isset, ifnil, translate, translatef, as_str, comp, read_all, rand_int, shellquote, command_pipe, trim, index_from, split, sys_call, sys_exec, nixio_type, fs_stat, perm_has, fs_access, mkdir_p, fs_dir, wrap_uci, log, is_old_uci, resolve_sid, uci_del, uci_get, uci_set, uci_del_c, uci_foreach_c, uci_get_c, uci_set_c, uci_save_c, uci_del_s, uci_foreach_s, uci_get_s, uci_set_s, uci_save_s, sh_uci_commit, uci_save, sh_uci_get, sh_uci_set, sh_uci_del, sh_uci_add_list, del_cache_var, set_cache_var, get_cache_var, get_new_port, exec_call, has_bin, ffi_can_setgid, exec_call_as_gid, strip_controls, strip_nul, base64Decode, base64Encode, UrlEncode, UrlDecode, md5_file, md5_string, ip4addr, ip6_side, ip6addr, ipaddr, dt_port, mac_groups, macaddr, hostname, ip4prefix, ip6prefix, ipmask4, ipmask6, ip4addrport, ip6addrport, ipaddrport, hostport, is_json, is_timehhmm, is_uuid, get_domain_port_from_url, parse_dns_server, resolve_domain, table_join, curl_base, curl_proxy, curl_direct, curl_logic, curl_auto, is_exist, repeat_exist, remove, is_install, get_args, get_function_args, strToTable, is_normal_node, is_special_node, is_ip, is_ipv6, is_local_ip, is_ipv6addrport, get_ipv6_only, get_ipv6_full, get_ip_type, is_mac, ip_or_mac, iprange, get_domain_from_url, core_protocol_name, is_special_protocol, node_base_type, get_valid_nodes, get_node_list, get_node_remarks, get_full_node_remarks, get_random_normal_node, gen_uuid, gen_random_char, chmod_755, get_customed_path, get_app_path, get_bin_version_cache, get_app_version, finded_com, finded, is_finded, clone, is_reg, is_dir, get_final_dir, get_free_space, get_file_space, _unpack, exec_argv, version_part, compare_versions, release_value, auto_get_arch, parseURL, parseDoH, re_escape_char, lua_pattern_regexp, get_api_json, check_path, unwrap_release, strip_v_run, to_check, to_download, to_download_progress, to_extract, to_move, get_version, to_check_self, to_install_self, get_std_domain, format_go_time, match_cond, split_nonempty, match_node_rule, match_tokens, get_batch_nodes, get_socks_backup_nodes, get_core, cleanEmptyTables, fetch_cert_sha256, sha256_xray_sb, sha256_sb_xray, vps_domain_exclude, parse_realm_uri, get_network_devices, table_remove_duplicates, gen_wireguard_key, get_socks_port_by_cache, set_socks_port_to_cache;
+let uci_show, occupied_ports, rm_tree, cache_file, cache_load, cache_save, cache_map, proc_self, proc_text, proc_lines, proc_running, which_bin, split_ws, read_argv, keyed_lines, isset, ifnil, translate, translatef, as_str, comp, read_all, rand_int, shellquote, command_pipe, trim, index_from, split, sys_call, sys_exec, nixio_type, fs_stat, perm_has, fs_access, mkdir_p, fs_dir, wrap_uci, log, is_old_uci, resolve_sid, uci_del, uci_get, uci_set, uci_del_c, uci_foreach_c, uci_get_c, uci_set_c, uci_save_c, uci_del_s, uci_foreach_s, uci_get_s, uci_set_s, uci_save_s, sh_uci_commit, uci_save, sh_uci_get, sh_uci_set, sh_uci_del, sh_uci_add_list, del_cache_var, set_cache_var, get_cache_var, get_new_port, exec_call, has_bin, ffi_can_setgid, exec_call_as_gid, strip_controls, strip_nul, base64Decode, base64Encode, UrlEncode, UrlDecode, md5_file, md5_string, verify_sha256, ip4addr, ip6_side, ip6addr, ipaddr, dt_port, mac_groups, macaddr, hostname, ip4prefix, ip6prefix, ipmask4, ipmask6, ip4addrport, ip6addrport, ipaddrport, hostport, is_json, is_timehhmm, is_uuid, get_domain_port_from_url, parse_dns_server, resolve_domain, table_join, curl_base, curl_proxy, curl_direct, curl_logic, curl_auto, is_exist, repeat_exist, remove, is_install, get_args, get_function_args, strToTable, is_normal_node, is_special_node, is_ip, is_ipv6, is_local_ip, is_ipv6addrport, get_ipv6_only, get_ipv6_full, get_ip_type, is_mac, ip_or_mac, iprange, get_domain_from_url, core_protocol_name, is_special_protocol, node_base_type, get_valid_nodes, get_node_list, get_node_remarks, get_full_node_remarks, get_random_normal_node, gen_uuid, gen_random_char, chmod_755, get_customed_path, get_app_path, get_bin_version_cache, get_app_version, get_singbox_tags, get_transparent_proxy_support, finded_com, finded, is_finded, clone, is_reg, is_dir, get_final_dir, get_free_space, get_file_space, _unpack, exec_argv, version_part, compare_versions, release_value, auto_get_arch, parseURL, parseDoH, re_escape_char, lua_pattern_regexp, get_api_json, check_path, cache_update_digests, unwrap_release, strip_v_run, to_check, to_download, to_download_progress, to_extract, to_move, get_version, to_check_self, to_install_self, get_std_domain, format_go_time, match_cond, split_nonempty, match_node_rule, match_tokens, get_batch_nodes, get_socks_backup_nodes, get_core, cleanEmptyTables, fetch_cert_sha256, sha256_xray_sb, sha256_sb_xray, vps_domain_exclude, parse_realm_uri, get_network_devices, table_remove_duplicates, gen_wireguard_key, get_socks_port_by_cache, set_socks_port_to_cache;
 
 export let appname = "passwall";
 export let c_config = "passwall";
@@ -953,6 +953,19 @@ md5_string = function(str) {
 	return out;
 };
 
+verify_sha256 = function(file, digest) {
+	if (type(digest) != "string")
+		return false;
+	let m = match(digest, /^sha256:([0-9A-Fa-f]{64})$/);
+	if (m == null)
+		return false;
+	let res = exec_call("sha256sum " + shellquote(file));
+	if (res[0] != 0)
+		return false;
+	let actual = match(res[1] ?? "", /^([0-9A-Fa-f]{64})[ \t]/);
+	return actual != null && lc(actual[1]) == lc(m[1]);
+};
+
 ip4addr = function(val) {
 	let s = as_str(val);
 	if (s == null)
@@ -1878,7 +1891,7 @@ get_app_path = function(app_name) {
 	return def_path ?? null;
 };
 
-get_bin_version_cache = function(file, cmd) {
+get_bin_version_cache = function(file, cmd, sb_tags) {
 	if (isset(file) && file != "" && fs_access(file)) {
 		chmod_755(file);
 		let st = stat(file);
@@ -1891,19 +1904,36 @@ get_bin_version_cache = function(file, cmd) {
 				dev_s = "" + st.dev;
 			cache_file = CACHE_PATH + "/binver_" + dev_s + "_" + st.inode + "_" + st.size + "_" + st.mtime + "_" + st.ctime;
 			let cached = readfile(cache_file);
-			if (type(cached) == "string" && trim(cached) != "")
-				return trim(cached);
+			if (type(cached) == "string") {
+				let lines_c = split(cached, "\n");
+				let version = trim(lines_c[0] ?? "");
+				if (version != "") {
+					if (sb_tags)
+						return [version, trim(lines_c[1] ?? "")];
+					return version;
+				}
+			}
 		}
-		let version = trim(sys_exec(shellquote(file) + " " + cmd));
+		let version = "";
+		let tags = "";
+		if (sb_tags) {
+			let out = sys_exec(shellquote(file) + " " + cmd) ?? "";
+			version = match(out, /^sing-box[ \t]+version[ \t]+([^ \t\r\n]+)/)?.[1] ?? "";
+			tags = trim(match(out, /\nTags:[ \t]*([^\r\n]*)/)?.[1] ?? "");
+		} else {
+			version = trim(sys_exec(shellquote(file) + " " + cmd));
+		}
 		if (isset(version) && version != "") {
 			if (cache_file != null) {
 				mkdir_p(CACHE_PATH);
-				writefile(cache_file, version);
+				writefile(cache_file, sb_tags ? (version + "\n" + tags + "\n") : version);
 			}
+			if (sb_tags)
+				return [version, tags];
 			return version;
 		}
 	}
-	return "";
+	return sb_tags ? ["", ""] : "";
 };
 
 get_app_version = function(app_name, file) {
@@ -1912,7 +1942,35 @@ get_app_version = function(app_name, file) {
 	let c = comp(app_name);
 	if (c == null || c.cmd_version == null)
 		return "";
+	if (app_name == "sing-box") {
+		let got = get_bin_version_cache(file, c.cmd_version, true);
+		return type(got) == "array" ? (got[0] ?? "") : "";
+	}
 	return get_bin_version_cache(file, c.cmd_version);
+};
+
+get_singbox_tags = function() {
+	let file = get_app_path("sing-box");
+	let c = comp("sing-box");
+	if (c == null || c.cmd_version == null)
+		return "";
+	let got = get_bin_version_cache(file, c.cmd_version, true);
+	return type(got) == "array" ? (got[1] ?? "") : "";
+};
+
+get_transparent_proxy_support = function() {
+	let modules = "\n" + (readfile("/proc/modules") ?? "");
+	let loaded = (name) => index(modules, "\n" + name + " ") >= 0;
+	let nft_loaded = loaded("nft_redir") && loaded("nft_tproxy");
+	if (nft_loaded)
+		return [true, true];
+	if (!fs_access("/proc/config.gz"))
+		return [nft_loaded, false];
+	let config = "\n" + (sys_exec("zcat /proc/config.gz 2>/dev/null") ?? "") + "\n";
+	let available = (mod, cfg) => loaded(mod) || index(config, "\nCONFIG_" + cfg + "=y\n") >= 0;
+	let has_nft = available("nft_redir", "NFT_REDIR") && available("nft_tproxy", "NFT_TPROXY");
+	let has_ipv6 = has_nft && (loaded("nft_tproxy") || available("nf_tproxy_ipv6", "NF_TPROXY_IPV6"));
+	return [has_nft, has_ipv6];
 };
 
 which_bin = function(name, preferred) {
@@ -2219,29 +2277,41 @@ auto_get_arch = function() {
 	return trim(arch);
 };
 
-parseURL = function(url_str) {
-	let res = {};
+parseURL = function(url_str, opaque) {
 	if (type(url_str) != "string")
-		return res;
+		return null;
+	let res = {};
 	let rest = url_str;
-	let scheme_m = match(url_str, /^([A-Za-z0-9._+-]+):\/\/(.+)$/);
+	let scheme_m = match(url_str, /^([A-Za-z0-9._+-]+):\/\/(.*)$/);
 	if (scheme_m != null) {
 		res.protocol = scheme_m[1];
 		rest = scheme_m[2];
 	}
+	let hash_pos = index(rest, "#");
+	if (hash_pos >= 0) {
+		res.hash = substr(rest, hash_pos + 1);
+		rest = substr(rest, 0, hash_pos);
+	}
+	let search_pos = index(rest, "?");
+	if (search_pos >= 0) {
+		res.search = substr(rest, search_pos + 1);
+		rest = substr(rest, 0, search_pos);
+	}
+	if (opaque) {
+		res.payload = rest;
+		return res;
+	}
 	let auth_m = match(rest, /^([^/]+)(.*)$/);
 	if (auth_m == null)
-		return res;
+		return null;
 	let authority = auth_m[1];
 	let path = auth_m[2];
-	if (isset(path) && path != "") {
-		let path_m = match(path, /^([^?#]*)/);
-		if (path_m != null)
-			res.pathname = path_m[1];
-	}
+	if (isset(path) && path != "")
+		res.pathname = path;
 	let user_m = match(authority, /^([^@]+)@(.+)$/);
 	let host_port = authority;
 	if (user_m != null) {
+		res.userinfo = user_m[1];
 		let up = match(user_m[1], /^([^:]+):?(.*)$/);
 		res.username = up != null ? (up[1] ?? "") : "";
 		res.password = up != null ? (up[2] ?? "") : "";
@@ -2376,6 +2446,8 @@ get_api_json = function(url) {
 	let gh_proxy = uci_get_c("@global_app[0]", "gh_proxy_url") ?? "";
 	let res;
 	if (gh_proxy != "") {
+		if (substr(gh_proxy, -1) != "/")
+			gh_proxy += "/";
 		url = gh_proxy + url;
 		res = curl_direct(url, null, curl_args);
 	} else {
@@ -2398,6 +2470,16 @@ check_path = function(app_name) {
 		};
 	}
 	return { code: 0, app_path: path };
+};
+
+cache_update_digests = function(app_name, assets) {
+	let digests = {};
+	for (let asset in assets ?? []) {
+		if (asset != null && asset.browser_download_url != null && type(asset.digest) == "string")
+			digests[asset.browser_download_url] = asset.digest;
+	}
+	mkdir_p(CACHE_PATH);
+	writefile(CACHE_PATH + "/update_" + app_name + ".json", jsonc.stringify(digests));
 };
 
 unwrap_release = function(value) {
@@ -2465,6 +2547,7 @@ to_check = function(arch, app_name) {
 			error: translate("New version found, but failed to get new version download url.")
 		};
 	}
+	cache_update_digests(app_name, [asset]);
 	return {
 		code: 0,
 		has_update: has_update,
@@ -2481,6 +2564,10 @@ to_download = function(app_name, url, size, task_id, keep_files) {
 		return result;
 	if (!isset(url) || url == "")
 		return { code: 1, error: translate("Download url is required.") };
+	let digests = jsonc.parse(readfile(CACHE_PATH + "/update_" + app_name + ".json") ?? "{}");
+	let digest = type(digests) == "object" && digests != null ? digests[url] : null;
+	if (type(digest) != "string")
+		return { code: 1, error: translate("File verification failed.") };
 	if (!keep_files)
 		remove("/tmp/" + app_name + "_download.*");
 	let tmp_file;
@@ -2501,6 +2588,8 @@ to_download = function(app_name, url, size, task_id, keep_files) {
 	let gh_proxy = uci_get_c("@global_app[0]", "gh_proxy_url") ?? "";
 	let res;
 	if (gh_proxy != "") {
+		if (substr(gh_proxy, -1) != "/")
+			gh_proxy += "/";
 		url = gh_proxy + url;
 		res = curl_direct(url, tmp_file, _curl_args);
 	} else {
@@ -2512,6 +2601,10 @@ to_download = function(app_name, url, size, task_id, keep_files) {
 			code: 1,
 			error: translatef("File download failed or timed out: %s", url)
 		};
+	}
+	if (!verify_sha256(tmp_file, digest)) {
+		exec_argv("/bin/rm", ["-f", tmp_file], null, null);
+		return { code: 1, error: translate("File verification failed.") };
 	}
 	let c = comp(app_name);
 	return { code: 0, file: tmp_file, zip: c != null ? c.zipped : null };
@@ -2622,9 +2715,6 @@ to_move = function(app_name, file) {
 			error: translate("The client file is not suitable for current device.") + app_name + "__" + bin_path
 		};
 	}
-	let flag = proc_running("passwall/.*" + app_name) ? 0 : 1;
-	if (flag == 0)
-		sys_call("/etc/init.d/passwall stop");
 	let old_app_size = 0;
 	if (fs_access(app_path))
 		old_app_size = get_file_space(app_path);
@@ -2638,6 +2728,9 @@ to_move = function(app_name, file) {
 			return { code: 1, error: translatef("%s not enough space.", final_dir) };
 		}
 	}
+	let flag = proc_running("passwall/.*" + app_name) ? 0 : 1;
+	if (flag == 0)
+		sys_call("/etc/init.d/passwall stop");
 	let moved = exec_argv("/bin/mv", ["-f", bin_path, app_path], null, command_timeout) == 0;
 	remove(rm_tmp);
 	if (flag == 0)
@@ -2721,6 +2814,7 @@ to_check_self = function() {
 	}
 	if (main_pkg == null || i18n_package == null)
 		return { code: 1, error: translate("Get remote version info failed.") };
+	cache_update_digests(appname, [main_pkg, i18n_package]);
 	return {
 		code: 0,
 		has_update: has_update,
@@ -3350,4 +3444,4 @@ get_socks_port_by_cache = function(node_id) {
 set_socks_port_to_cache = function(node_id, v) {
 	set_cache_var(sprintf("node_%s_socks_port", node_id), v);
 };
-export { rand_int, uci_show, occupied_ports, cache_map, proc_lines, proc_running, command_pipe, shellquote, trim, split, log, is_old_uci, uci_del, uci_get, uci_set, uci_del_c, uci_foreach_c, uci_get_c, uci_set_c, uci_save_c, uci_del_s, uci_foreach_s, uci_get_s, uci_set_s, uci_save_s, sh_uci_commit, uci_save, sh_uci_get, sh_uci_set, sh_uci_del, sh_uci_add_list, del_cache_var, set_cache_var, get_cache_var, get_new_port, exec_call, exec_call_as_gid, base64Decode, base64Encode, UrlEncode, UrlDecode, md5_file, md5_string, get_domain_port_from_url, resolve_domain, table_join, curl_base, curl_proxy, curl_direct, curl_logic, curl_auto, is_exist, repeat_exist, remove, is_install, get_args, get_function_args, strToTable, is_normal_node, is_special_node, is_ip, is_ipv6, is_local_ip, is_ipv6addrport, get_ipv6_only, get_ipv6_full, get_ip_type, is_mac, ip_or_mac, iprange, get_domain_from_url, get_valid_nodes, get_node_list, get_node_remarks, get_full_node_remarks, get_random_normal_node, gen_uuid, gen_random_char, chmod_755, get_customed_path, get_app_path, get_bin_version_cache, get_app_version, finded_com, finded, is_finded, clone, _unpack, compare_versions, parseURL, parseDoH, to_check, to_download, to_download_progress, to_extract, to_move, get_version, to_check_self, to_install_self, get_std_domain, format_go_time, match_node_rule, get_batch_nodes, get_socks_backup_nodes, get_core, cleanEmptyTables, fetch_cert_sha256, sha256_xray_sb, sha256_sb_xray, vps_domain_exclude, parse_realm_uri, get_network_devices, table_remove_duplicates, gen_wireguard_key, get_socks_port_by_cache, set_socks_port_to_cache };
+export { rand_int, uci_show, occupied_ports, cache_map, proc_lines, proc_running, command_pipe, shellquote, trim, split, log, is_old_uci, uci_del, uci_get, uci_set, uci_del_c, uci_foreach_c, uci_get_c, uci_set_c, uci_save_c, uci_del_s, uci_foreach_s, uci_get_s, uci_set_s, uci_save_s, sh_uci_commit, uci_save, sh_uci_get, sh_uci_set, sh_uci_del, sh_uci_add_list, del_cache_var, set_cache_var, get_cache_var, get_new_port, exec_call, exec_call_as_gid, base64Decode, base64Encode, UrlEncode, UrlDecode, md5_file, md5_string, verify_sha256, get_domain_port_from_url, resolve_domain, table_join, curl_base, curl_proxy, curl_direct, curl_logic, curl_auto, is_exist, repeat_exist, remove, is_install, get_args, get_function_args, strToTable, is_normal_node, is_special_node, is_ip, is_ipv6, is_local_ip, is_ipv6addrport, get_ipv6_only, get_ipv6_full, get_ip_type, is_mac, ip_or_mac, iprange, get_domain_from_url, get_valid_nodes, get_node_list, get_node_remarks, get_full_node_remarks, get_random_normal_node, gen_uuid, gen_random_char, chmod_755, get_customed_path, get_app_path, get_bin_version_cache, get_app_version, get_singbox_tags, get_transparent_proxy_support, finded_com, finded, is_finded, clone, _unpack, compare_versions, parseURL, parseDoH, to_check, to_download, to_download_progress, to_extract, to_move, get_version, to_check_self, to_install_self, get_std_domain, format_go_time, match_node_rule, get_batch_nodes, get_socks_backup_nodes, get_core, cleanEmptyTables, fetch_cert_sha256, sha256_xray_sb, sha256_sb_xray, vps_domain_exclude, parse_realm_uri, get_network_devices, table_remove_duplicates, gen_wireguard_key, get_socks_port_by_cache, set_socks_port_to_cache };

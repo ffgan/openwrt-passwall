@@ -218,7 +218,8 @@ return view.extend({
 		addCoreOption(s, 'trojan_type', _('%s Node Use Type').replace('%s', 'Trojan'), types.trojan, last === 'trojan');
 		addCoreOption(s, 'vmess_type', _('%s Node Use Type').replace('%s', 'VMess'), types.vmess, last === 'vmess');
 		addCoreOption(s, 'vless_type', _('%s Node Use Type').replace('%s', 'VLESS'), types.vless, last === 'vless');
-		addCoreOption(s, 'hysteria2_type', _('%s Node Use Type').replace('%s', 'Hysteria2'), types.hy2, last === 'hy2');
+		addCoreOption(s, 'hysteria2_type', _('%s Node Use Type').replace('%s', 'Hysteria2'), types.hy2, false);
+		addCoreOption(s, 'other_type', _('%s Node Use Type').replace('%s', 'WireGuard / SOCKS / HTTP / MASQUE'), types.vmess, last === 'hy2' || last === 'vmess');
 
 		o = s.option(form.DummyValue, '_stop', _('Delete All Subscribe Node'));
 		o.renderWidget = function() {

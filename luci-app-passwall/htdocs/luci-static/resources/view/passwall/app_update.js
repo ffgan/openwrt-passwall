@@ -567,7 +567,7 @@ return view.extend({
 		var m = new form.Map(APP);
 		var s = m.section(form.NamedSection, sid, 'global_app', _('App Update'));
 
-		var o = s.option(form.ListValue, 'gh_proxy_url', _('GitHub Proxy'), _('Use GitHub instead of proxy nodes for component updates.'));
+		var o = s.option(form.Value, 'gh_proxy_url', _('GitHub Proxy'), _('Use GitHub instead of proxy nodes for component updates.'));
 		o.default = '';
 		o.value('', _('Close(Not use)'));
 		o.value('https://gh-proxy.org/', 'gh-proxy.org');
