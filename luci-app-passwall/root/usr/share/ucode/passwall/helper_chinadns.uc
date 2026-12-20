@@ -128,7 +128,7 @@ main = function(argv) {
 	let config_lines = [];
 	let tmp_lines = [];
 	let USE_GEOVIEW = api.uci_get_c("@global_rules[0]", "enable_geoview");
-	let USE_SHUNT_RULES = var["-USE_SHUNT_RULES"] == "1";
+	let USE_SHUNT_RULES = vmap["-USE_SHUNT_RULES"] == "1";
 	let IS_SHUNT_NODE = api.uci_get_c(NODE, "protocol") == "_shunt";
 
 	if (!api.is_finded("geoview"))
