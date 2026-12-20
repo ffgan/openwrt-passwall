@@ -486,8 +486,8 @@ function populate_sets() {
 	if (cfg(e("NODE"), "protocol") == "_shunt") {
 		populate_shunt_sets(e("NODE"), "psw_shunt_static", "psw_shunt6_static");
 	}
-	add_elements("psw_white", words(e("ISP_DNS")));
-	add_elements("psw_white6", words(e("ISP_DNS6")));
+	add_elements("psw_white_static", words(e("ISP_DNS")));
+	add_elements("psw_white6_static", words(e("ISP_DNS6")));
 	let vps_counts = filter_vpsip();
 	let hap_counts = filter_haproxy();
 	let wan4 = wan_addresses(4), wan6 = wan_addresses(6);

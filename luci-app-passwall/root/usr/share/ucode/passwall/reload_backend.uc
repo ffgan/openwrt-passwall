@@ -41,6 +41,10 @@ export function same_ports(left, right) {
 	return true;
 };
 
+function lower(value) {
+	return lc(trim(value ?? ''));
+};
+
 function ipv4(ip) {
 	return match(ip ?? '', /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/) != null;
 };

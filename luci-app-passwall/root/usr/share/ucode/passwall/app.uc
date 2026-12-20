@@ -1603,6 +1603,7 @@ export function start(mode) {
 	start_haproxy();
 	start_socks();
 	check_run_environment();
+	utils.set_cache_var('USE_TABLES', state.USE_TABLES);
 	if (state.USE_TABLES == 'nftables' && (state.ENABLED_DEFAULT_ACL == '1' || state.ENABLED_ACLS == '1')) {
 		write_nft_env();
 		if (command([LIBEXEC + '/nftables.uc', 'prepare_dns'], false) != 0) {
@@ -1637,7 +1638,6 @@ export function start(mode) {
 			return 1;
 		}
 	}
-	utils.set_cache_var('USE_TABLES', state.USE_TABLES);
 	if (state.ENABLED_DEFAULT_ACL == '1' || state.ENABLED_ACLS == '1') {
 		let old = read_sysctl('net.bridge.bridge-nf-call-iptables');
 		if (old != '') {
