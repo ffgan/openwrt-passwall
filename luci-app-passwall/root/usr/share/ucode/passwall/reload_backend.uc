@@ -7,7 +7,7 @@
 import * as fs from 'fs';
 import * as api from 'passwall.api';
 import * as utils from 'passwall.utils';
-import { kill_matching } from 'passwall.proc';
+import { kill_matching, remove_records_matching } from 'passwall.proc';
 import { chinadns_bind_port, chinadns_needs_start } from 'passwall.reliability';
 
 const TMP = '/tmp/etc/passwall';
@@ -102,6 +102,7 @@ function proc_has(pattern) {
 
 function stop_backend(filename) {
 	let pattern = replace(filename, /\./g, '\\.');
+	remove_records_matching(filename);
 	kill_matching(pattern);
 	utils.run(['sleep', '1'], true);
 	return !proc_has(pattern);
@@ -122,6 +123,7 @@ function launch_saved(path, obj) {
 
 function regen(section, node_id, port) {
 	return utils.run([
+		'/usr/bin/env', 'NO_REC_PROCESS=',
 		'/usr/bin/ucode', LIBEXEC + '/app.uc', 'run_socks',
 		'flag=' + port, 'node=' + node_id,
 		'bind=127.0.0.1', 'socks_port=' + port,
@@ -283,8 +285,10 @@ function heal_chinadns() {
 		api.log('ChinaDNS 配置不在，无法单独拉起。');
 		return 1;
 	}
-	if (running)
+	if (running) {
+		remove_records_matching('/tmp/etc/passwall/bin/chinadns-ng');
 		kill_matching('/tmp/etc/passwall/bin/chinadns-ng');
+	}
 	return relaunch_chinadns();
 };
 

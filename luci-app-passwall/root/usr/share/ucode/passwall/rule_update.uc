@@ -112,11 +112,11 @@ main = function(argv) {
 
 	let lock_path = api.LOCK_PREFIX + "_sub_rule.lock";
 	if (api.fs.stat(lock_path) == null) {
-		let created = fs.open(lock_path, "w");
+		let created = fs.open(lock_path, "we");
 		if (created != null)
 			created.close();
 	}
-	let update_lock = fs.open(lock_path, "r+");
+	let update_lock = fs.open(lock_path, "r+e");
 	if (update_lock == null) {
 		api.log("无法打开订阅/规则更新锁，退出。");
 		exit(1);
@@ -975,6 +975,7 @@ main = function(argv) {
 	}
 
 	if (geo2rule != "1" && gfwlist_update == "0" && chnroute_update == "0" && chnroute6_update == "0" && chnlist_update == "0" && geoip_update == "0" && geosite_update == "0") {
+		update_lock.lock("u");
 		update_lock.close();
 		return;
 	}
@@ -1077,6 +1078,7 @@ main = function(argv) {
 		api.uci_save_c(true);
 	}
 	log("规则更新完毕...\n");
+	update_lock.lock("u");
 	update_lock.close();
 	if (reboot == 1) {
 		let action = (arg3 == "cron") ? " cron" : "";

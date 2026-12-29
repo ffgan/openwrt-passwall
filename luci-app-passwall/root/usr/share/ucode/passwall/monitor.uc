@@ -91,7 +91,8 @@ run = function() {
 				if (alive) {
 					if (current != "" && current != rec.starttime) {
 						rec.starttime = current;
-						write_record(path, rec);
+						if (stat(path) != null)
+					write_record(path, rec);
 					}
 					let recovery = retries[name];
 					if (recovery != null && time() - recovery.started >= 60) {
@@ -102,6 +103,11 @@ run = function() {
 				}
 				let recovery = retries[name];
 				if (recovery != null && time() < recovery.next) continue;
+				if (stat(path) == null) {
+					delete retries[name];
+					unlink(count_path);
+					continue;
+				}
 				count = recovery == null ? 1 : recovery.failures + 1;
 				retries[name] = { failures: count, started: time(), next: time() + retry_delay(count) };
 				writefile(count_path, "" + count + "\n");
@@ -123,7 +129,8 @@ run = function() {
 					rec.pid = started.pid;
 					rec.starttime = started.starttime;
 				}
-				write_record(path, rec);
+				if (stat(path) != null)
+					write_record(path, rec);
 
 				command_rc([ "sleep", "1" ]);
 			}

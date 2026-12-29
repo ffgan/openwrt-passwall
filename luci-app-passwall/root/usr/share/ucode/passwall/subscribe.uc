@@ -2596,7 +2596,7 @@ acquire_lock = function(argv) {
 	let path = prefix + "_sub_rule.lock";
 	if (fs.access(path) === null)
 		fs.writefile(path, "");
-	let fh = fs.open(path, "r+");
+	let fh = fs.open(path, "r+e");
 	if (fh === null) {
 		api.log("无法打开订阅/规则更新锁，退出。");
 		exit(1);
@@ -2626,6 +2626,7 @@ acquire_lock = function(argv) {
 
 release_lock = function() {
 	if (update_lock !== null) {
+		update_lock.lock("u");
 		update_lock.close();
 		update_lock = null;
 	}

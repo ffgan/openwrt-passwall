@@ -2,7 +2,7 @@
 
 import * as fs from 'fs';
 import * as api from 'passwall.api';
-import { launch_script, render_proc_record } from 'passwall.state';
+import { launch_script, parse_proc_record, render_proc_record } from 'passwall.state';
 
 let read_cmd;
 
@@ -100,7 +100,8 @@ export function background(script) {
 	// inherited across exec. The recorded pid is setsid itself, which execs
 	// the shell and then the binary, so the pid and starttime stay stable.
 	let quoted = api.shellquote(script);
-	let launcher = "trap '' HUP; " +
+	let close_fds = "for _fd in /proc/$$/fd/*; do _fd=${_fd##*/}; [ \"$_fd\" -gt 2 ] 2>/dev/null && eval \"exec $_fd>&-\" 2>/dev/null; done; ";
+	let launcher = "trap '' HUP; unset NO_REC_PROCESS; " + close_fds +
 		"if command -v setsid >/dev/null 2>&1; then " +
 		"setsid sh -c " + quoted + " </dev/null >/dev/null 2>&1 & " +
 		"else sh -c " + quoted + " </dev/null >/dev/null 2>&1 & fi; echo $!";
@@ -153,6 +154,88 @@ export function spawn(spec) {
 
 export function write_record(path, spec) {
 	return fs.writefile(path, render_proc_record(spec) + "\n");
+};
+
+function same_args(left, right) {
+	let a = type(left) == "array" ? left : [];
+	let b = type(right) == "array" ? right : [];
+	if (length(a) != length(b))
+		return false;
+	for (let i = 0; i < length(a); i++) {
+		if ("" + (a[i] ?? "") != "" + (b[i] ?? ""))
+			return false;
+	}
+	return true;
+}
+
+function record_contains(rec, needle) {
+	if (rec == null || type(needle) != "string" || needle == "")
+		return false;
+	if (type(rec.file) == "string" && index(rec.file, needle) >= 0)
+		return true;
+	if (type(rec.script) == "string" && index(rec.script, needle) >= 0)
+		return true;
+	if (type(rec.args) == "array") {
+		for (let arg in rec.args) {
+			if (index("" + (arg ?? ""), needle) >= 0)
+				return true;
+		}
+	}
+	return false;
+}
+
+function unlink_record(dir, stats_dir, name) {
+	fs.unlink(dir + "/" + name);
+	if (stats_dir != null && stats_dir != "")
+		fs.unlink(stats_dir + "/" + name + ".count");
+}
+
+export function remove_records_matching(needle, dir, stats_dir) {
+	if (type(needle) != "string" || needle == "")
+		return 0;
+	let proc_dir = dir ?? (api.TMP_PATH + "/script_func");
+	let rstats_dir = stats_dir ?? (dir == null ? (api.TMP_PATH + "/script_rstats") : "");
+	let names = fs.lsdir(proc_dir);
+	if (names == null)
+		return 0;
+	let removed = 0;
+	for (let name in names) {
+		let path = proc_dir + "/" + name;
+		let text = fs.readfile(path);
+		if (type(text) != "string")
+			continue;
+		let rec = parse_proc_record(text);
+		if (record_contains(rec, needle)) {
+			unlink_record(proc_dir, rstats_dir, name);
+			removed++;
+		}
+	}
+	return removed;
+};
+
+export function remove_duplicate_records(file, args, keep_name, dir, stats_dir) {
+	if (type(file) != "string" || file == "")
+		return 0;
+	let proc_dir = dir ?? (api.TMP_PATH + "/script_func");
+	let rstats_dir = stats_dir ?? (dir == null ? (api.TMP_PATH + "/script_rstats") : "");
+	let names = fs.lsdir(proc_dir);
+	if (names == null)
+		return 0;
+	let removed = 0;
+	for (let name in names) {
+		if (name == keep_name)
+			continue;
+		let path = proc_dir + "/" + name;
+		let text = fs.readfile(path);
+		if (type(text) != "string")
+			continue;
+		let rec = parse_proc_record(text);
+		if (rec != null && rec.file == file && same_args(rec.args, args)) {
+			unlink_record(proc_dir, rstats_dir, name);
+			removed++;
+		}
+	}
+	return removed;
 };
 
 export function kill_matching(pattern) {

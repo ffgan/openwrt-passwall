@@ -1,7 +1,7 @@
 'use strict';
 
 import * as api from 'passwall.api';
-import { spawn, write_record, read_cmd } from 'passwall.proc';
+import { spawn, write_record, read_cmd, remove_duplicate_records } from 'passwall.proc';
 
 let main;
 
@@ -47,7 +47,11 @@ main = function(argv) {
 	let made = read_cmd([ "mktemp", dir + "/XXXXXX" ]);
 	if (made == null || trim(made.out) == "")
 		exit(0);
-	write_record(trim(made.out), result);
+	let out_path = trim(made.out);
+	let parts = split(out_path, "/");
+	let keep_name = length(parts) > 0 ? parts[length(parts) - 1] : "";
+	write_record(out_path, result);
+	remove_duplicate_records(result.file, result.args, keep_name);
 	exit(0);
 };
 

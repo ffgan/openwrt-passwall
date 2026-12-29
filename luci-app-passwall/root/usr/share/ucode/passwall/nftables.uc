@@ -1152,7 +1152,7 @@ update_lan_sets = function() {
 		return 0;
 	if (!table_exists())
 		return 0;
-	let lock = fs.open("/var/lock/passwall_update_lan_sets.lock", "w");
+	let lock = fs.open("/var/lock/passwall_update_lan_sets.lock", "we");
 	if (lock != null && !lock.lock("x"))
 		return 1;
 	let devices = get_lan_devices();
@@ -1180,7 +1180,7 @@ update_lan_sets = function() {
 function update_wan_sets(do_log) {
 	if (!table_exists())
 		return 0;
-	let lock = fs.open("/var/lock/passwall_update_wan_sets.lock", "w");
+	let lock = fs.open("/var/lock/passwall_update_wan_sets.lock", "we");
 	if (lock != null && !lock.lock("x"))
 		return 1;
 	let ip4 = wan_addresses(4);
